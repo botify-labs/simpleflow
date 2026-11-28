@@ -96,6 +96,11 @@ def get_timestamps(task: dict[str, Any]) -> tuple:
     return last_state, timestamp, scheduled_timestamp
 
 
+def get_task_timestamp(task: dict[str, Any]) -> datetime:
+    # A signal has a plain timestamp, a child workflow not started yet only its initiation's.
+    return task.get(task["state"] + "_timestamp") or task.get("timestamp") or task["initiated_event_timestamp"]
+
+
 def get_name(task: dict[str, Any]) -> str | None:
     # A refused schedule only has its activity_type, a cancel request only the activity id.
     return task.get("name") or task.get("activity_type", {}).get("name") or task.get("id")
@@ -107,9 +112,9 @@ def info(workflow_execution: WorkflowExecution) -> tuple[Sequence, Sequence]:
 
     if history.tasks:
         first_event = history.tasks[0]
-        first_timestamp = first_event[first_event["state"] + "_timestamp"]
+        first_timestamp = get_task_timestamp(first_event)
         last_event = history.tasks[-1]
-        last_timestamp = last_event.get("timestamp") or last_event[last_event["state"] + "_timestamp"]
+        last_timestamp = get_task_timestamp(last_event)
         workflow_input = first_event.get("input")
     else:
         first_event = history.events[0]
