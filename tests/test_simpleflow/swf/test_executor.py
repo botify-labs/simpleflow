@@ -588,6 +588,83 @@ class TestFailureSemanticsStayOnTheTask(unittest.TestCase):
         assert replay_after_a_failure(MandatoryChildUseWorkflow) == "FailWorkflowExecution"
 
 
+@activity.with_attributes(version=DEFAULT_VERSION, raises_on_failure=True, idempotent=True)
+def shared_step(x):
+    return x
+
+
+@activity.with_attributes(version=DEFAULT_VERSION, raises_on_failure=False, idempotent=True)
+def optional_shared_step(x):
+    return x
+
+
+class OptionalThenMandatoryWorkflow(BaseTestWorkflow):
+    def run(self):
+        futures.wait(self.submit(Group(ActivityTask(shared_step, 1), raises_on_failure=False)))
+        futures.wait(self.submit(shared_step, 1))
+
+
+class MandatoryThenOptionalWorkflow(BaseTestWorkflow):
+    def run(self):
+        futures.wait(self.submit(shared_step, 1))
+        futures.wait(self.submit(Group(ActivityTask(shared_step, 1), raises_on_failure=False)))
+
+
+class CountingFailuresWorkflow(BaseTestWorkflow):
+    failures: ClassVar[list[str]] = []
+
+    def on_task_failure(self, failure_context):
+        type(self).failures.append(failure_context.a_task.id)
+
+
+class TwoUsesOfOneActivityWorkflow(CountingFailuresWorkflow):
+    def run(self):
+        futures.wait(self.submit(optional_shared_step, 1))
+        futures.wait(self.submit(optional_shared_step, 1))
+
+
+class TwoOptionalGroupsWorkflow(CountingFailuresWorkflow):
+    def run(self):
+        futures.wait(self.submit(Group(ActivityTask(shared_step, 1), raises_on_failure=False)))
+        futures.wait(self.submit(Group(ActivityTask(shared_step, 1), raises_on_failure=False)))
+
+
+def replay_after_a_shared_failure(workflow, an_activity):
+    history = builder.History(workflow, input={})
+    (decision,) = replay_decisions(workflow, history)
+    history.add_decision_task_completed()
+    history.add_activity_task(
+        an_activity,
+        decision_id=history.last_id,
+        last_state="failed",
+        activity_id=decision["scheduleActivityTaskDecisionAttributes"]["activityId"],
+    )
+    history.add_decision_task_scheduled()
+    history.add_decision_task_started()
+    return [d["decisionType"] for d in replay_decisions(workflow, history)]
+
+
+class TestFailureOfASharedTask(unittest.TestCase):
+    def test_a_mandatory_use_after_an_optional_one_fails_the_workflow(self):
+        assert replay_after_a_shared_failure(OptionalThenMandatoryWorkflow, shared_step) == ["FailWorkflowExecution"]
+
+    def test_a_mandatory_use_before_an_optional_one_fails_the_workflow(self):
+        assert replay_after_a_shared_failure(MandatoryThenOptionalWorkflow, shared_step) == ["FailWorkflowExecution"]
+
+    def test_tasks_sharing_the_activity_handle_the_failure_once(self):
+        CountingFailuresWorkflow.failures = []
+        assert replay_after_a_shared_failure(TwoUsesOfOneActivityWorkflow, optional_shared_step) == [
+            "CompleteWorkflowExecution"
+        ]
+        assert len(CountingFailuresWorkflow.failures) == 1
+
+    def test_tasks_with_their_own_attributes_each_handle_the_failure(self):
+        CountingFailuresWorkflow.failures = []
+        assert replay_after_a_shared_failure(TwoOptionalGroupsWorkflow, shared_step) == ["CompleteWorkflowExecution"]
+        assert len(CountingFailuresWorkflow.failures) == 2
+        assert len(set(CountingFailuresWorkflow.failures)) == 1
+
+
 class RecordMarkerWorkflow(BaseTestWorkflow):
     future = None
 

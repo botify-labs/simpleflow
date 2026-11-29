@@ -191,7 +191,7 @@ class Executor(executor.Executor):
         self._idempotent_tasks_to_submit = set()
         self._execution = None
         self.current_priority: str | int | None = None
-        self.handled_failures: dict[int, Any] = {}
+        self.handled_failures: dict[tuple[int | None, Any], Any] = {}
         self.created_activity_types: set[tuple[str, str]] = set()
 
     def reset(self):
@@ -703,12 +703,14 @@ class Executor(executor.Executor):
         * do nothing: the default error handling is used
         """
         event_id = History.get_event_id(event)
-        if event_id in self.handled_failures:  # don't call workflow method multiple times
-            return self.handled_failures[event_id]
+        # Tasks sharing an idempotent id share the event, but not their propagated attributes.
+        key = (event_id, swf_task.payload)
+        if key in self.handled_failures:  # don't call workflow method multiple times
+            return self.handled_failures[key]
 
         logger.debug("handle_failure: failed_id=%s", event_id)
         rc = self.do_handle_failure(event, future, swf_task, exception_class)
-        self.handled_failures[event_id] = rc
+        self.handled_failures[key] = rc
         return rc
 
     def do_handle_failure(
