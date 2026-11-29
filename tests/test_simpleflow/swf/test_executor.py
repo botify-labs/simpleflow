@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unittest
+from typing import ClassVar
 from unittest import mock
 
 from simpleflow import activity, exceptions, format, futures
@@ -10,7 +11,7 @@ from simpleflow.swf.executor import Executor
 from simpleflow.swf.mapper.models.history import builder
 from simpleflow.swf.mapper.responses import Response
 from tests.data.activities import increment, raise_on_failure
-from tests.data.constants import DOMAIN
+from tests.data.constants import DEFAULT_VERSION, DOMAIN
 from tests.data.workflows import BaseTestWorkflow
 from tests.utils import MockSWFTestCase
 
@@ -625,6 +626,223 @@ class TestCanceledReplay(unittest.TestCase):
         assert history.workflow["canceled_timestamp"] == swf_history.events[-1].timestamp
         assert history.workflow["decision_task_completed_event_id"] == swf_history.last_id - 1
         assert history.workflow["details"] == "given up"
+
+
+@activity.with_attributes(version=DEFAULT_VERSION, raises_on_failure=True, retry=2)
+def mandatory_with_retries(x):
+    return x
+
+
+class TwoActivitiesWorkflow(BaseTestWorkflow):
+    futures = None
+
+    def run(self):
+        type(self).futures = [self.submit(increment, 1), self.submit(increment, 2)]
+        futures.wait(*type(self).futures)
+
+
+class MandatoryActivityWorkflow(BaseTestWorkflow):
+    activity = raise_on_failure
+
+    def run(self):
+        futures.wait(self.submit(type(self).activity))
+
+
+class MandatoryWithRetriesWorkflow(MandatoryActivityWorkflow):
+    activity = mandatory_with_retries
+
+
+class IgnoreFailuresWorkflow(MandatoryActivityWorkflow):
+    contexts: ClassVar[list] = []
+
+    def on_task_failure(self, failure_context):
+        type(self).contexts.append(
+            (failure_context.exception.reason, failure_context.event["id"], failure_context.attempt_number)
+        )
+        return failure_context.decide_ignore()
+
+
+def decision_types(decisions):
+    return [d["decisionType"] for d in decisions]
+
+
+def timer_attributes(decisions):
+    (timer,) = [d for d in decisions if d["decisionType"] == "StartTimer"]
+    return timer["startTimerDecisionAttributes"]
+
+
+@mock.patch.object(Executor, "create_activity_type")
+class TestRefusedScheduleReplay(unittest.TestCase):
+    ACTIVITY_ID = "activity-tests.data.activities.increment-1"
+    TRANSIENT_CAUSES = (
+        "ACTIVITY_CREATION_RATE_EXCEEDED",
+        "OPEN_ACTIVITIES_LIMIT_EXCEEDED",
+        "ACTIVITY_ID_ALREADY_IN_USE",
+    )
+
+    @staticmethod
+    def refuse(history, cause, activity_id=ACTIVITY_ID, activity=increment):
+        history.add_decision_task_completed()
+        history.add_activity_task_schedule_failed(
+            activity_id, history.last_id, {"name": activity.name, "version": activity.version}, cause
+        )
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+
+    @staticmethod
+    def replay(history, workflow=OneActivityWorkflow):
+        OneActivityWorkflow.future = None
+        TwoActivitiesWorkflow.futures = None
+        return replay_decisions(workflow, history)
+
+    @staticmethod
+    def wait_for(history, timer):
+        history.add_decision_task_completed()
+        history.add_timer_started(timer["timerId"], timer["startToFireTimeout"], decision_id=history.last_id)
+        history.add_timer_fired(timer["timerId"], history.last_id)
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+
+    def test_a_first_missing_type_is_created_and_scheduled_again_at_once(self, create_activity_type):
+        history = builder.History(OneActivityWorkflow, input={})
+        self.refuse(history, "ACTIVITY_TYPE_DOES_NOT_EXIST")
+
+        assert decision_types(self.replay(history)) == ["ScheduleActivityTask"]
+        create_activity_type.assert_called_once_with(increment.name, increment.version)
+
+    def test_a_transient_refusal_waits_for_a_timer(self, create_activity_type):
+        for causes in [(c,) for c in self.TRANSIENT_CAUSES] + [("ACTIVITY_TYPE_DOES_NOT_EXIST",) * 2]:
+            with self.subTest(causes=causes):
+                history = builder.History(OneActivityWorkflow, input={})
+                for cause in causes:
+                    self.refuse(history, cause)
+
+                decisions = self.replay(history)
+
+                assert decision_types(decisions) == ["StartTimer"]
+                assert timer_attributes(decisions)["startToFireTimeout"] == str(2 ** len(causes))
+
+    def test_a_missing_type_is_created_again_on_every_refusal(self, create_activity_type):
+        history = builder.History(OneActivityWorkflow, input={})
+        self.refuse(history, "ACTIVITY_TYPE_DOES_NOT_EXIST")
+        self.refuse(history, "ACTIVITY_TYPE_DOES_NOT_EXIST")
+
+        self.replay(history)
+
+        create_activity_type.assert_called_once_with(increment.name, increment.version)
+
+    def test_the_activity_is_scheduled_once_its_timer_fired(self, create_activity_type):
+        history = builder.History(OneActivityWorkflow, input={})
+        self.refuse(history, "ACTIVITY_CREATION_RATE_EXCEEDED")
+        timer = timer_attributes(self.replay(history))
+        history.add_decision_task_completed()
+        history.add_timer_started(timer["timerId"], timer["startToFireTimeout"], decision_id=history.last_id)
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+
+        assert self.replay(history) == []
+        assert not OneActivityWorkflow.future.finished
+
+        history.add_decision_task_completed()
+        history.add_timer_fired(timer["timerId"], history.last_id)
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+
+        assert decision_types(self.replay(history)) == ["ScheduleActivityTask"]
+
+    def test_the_delay_doubles_up_to_a_cap_and_restarts_after_a_schedule(self, create_activity_type):
+        history = builder.History(OneActivityWorkflow, input={})
+        delays = []
+        timer_ids = set()
+        for _ in range(10):
+            self.refuse(history, "OPEN_ACTIVITIES_LIMIT_EXCEEDED")
+            timer = timer_attributes(self.replay(history))
+            delays.append(int(timer["startToFireTimeout"]))
+            timer_ids.add(timer["timerId"])
+            self.wait_for(history, timer)
+            assert decision_types(self.replay(history)) == ["ScheduleActivityTask"]
+
+        assert delays == [2, 4, 8, 16, 32, 64, 128, 256, 300, 300]
+        assert len(timer_ids) == 10
+
+        history.add_decision_task_completed()
+        history.add_activity_task_scheduled(increment, history.last_id, activity_id=self.ACTIVITY_ID)
+        history.add_activity_task_timed_out("SCHEDULE_TO_START", scheduled=history.last_id)
+        self.refuse(history, "OPEN_ACTIVITIES_LIMIT_EXCEEDED")
+
+        assert timer_attributes(self.replay(history))["startToFireTimeout"] == "2"
+
+    def test_a_permanent_refusal_fails_the_future_without_scheduling_again(self, create_activity_type):
+        history = builder.History(OneActivityWorkflow, input={})
+        self.refuse(history, "DEFAULT_TASK_LIST_UNDEFINED")
+
+        assert decision_types(self.replay(history)) == ["CompleteWorkflowExecution"]
+        exception = OneActivityWorkflow.future.exception
+        assert isinstance(exception, exceptions.TaskFailed)
+        assert (exception.name, exception.reason) == (self.ACTIVITY_ID, "DEFAULT_TASK_LIST_UNDEFINED")
+
+    def test_a_permanent_refusal_of_a_mandatory_activity_fails_the_workflow(self, create_activity_type):
+        history = builder.History(MandatoryActivityWorkflow, input={})
+        self.refuse(
+            history,
+            "ACTIVITY_TYPE_DEPRECATED",
+            activity_id=f"activity-{raise_on_failure.name}-1",
+            activity=raise_on_failure,
+        )
+
+        assert decision_types(self.replay(history, MandatoryActivityWorkflow)) == ["FailWorkflowExecution"]
+
+    def test_permanent_refusals_use_up_the_retries(self, create_activity_type):
+        history = builder.History(MandatoryWithRetriesWorkflow, input={})
+        outcomes = []
+        for _ in range(mandatory_with_retries.retry + 1):
+            self.refuse(
+                history,
+                "ACTIVITY_TYPE_DEPRECATED",
+                activity_id=f"activity-{mandatory_with_retries.name}-1",
+                activity=mandatory_with_retries,
+            )
+            outcomes.append(decision_types(self.replay(history, MandatoryWithRetriesWorkflow)))
+
+        assert outcomes == [["ScheduleActivityTask"], ["ScheduleActivityTask"], ["FailWorkflowExecution"]]
+
+    def test_a_permanent_refusal_reaches_on_task_failure(self, create_activity_type):
+        IgnoreFailuresWorkflow.contexts = []
+        activity_id = f"activity-{raise_on_failure.name}-1"
+        history = builder.History(IgnoreFailuresWorkflow, input={})
+        self.refuse(history, "OPERATION_NOT_PERMITTED", activity_id=activity_id, activity=raise_on_failure)
+
+        assert decision_types(self.replay(history, IgnoreFailuresWorkflow)) == ["CompleteWorkflowExecution"]
+        assert IgnoreFailuresWorkflow.contexts == [("OPERATION_NOT_PERMITTED", activity_id, 1)]
+
+    def test_a_refused_backoff_timer_schedules_the_activity_at_once(self, create_activity_type):
+        history = builder.History(OneActivityWorkflow, input={})
+        self.refuse(history, "OPEN_ACTIVITIES_LIMIT_EXCEEDED")
+        timer = timer_attributes(self.replay(history))
+        history.add_decision_task_completed()
+        history.add_timer_start_failed(timer["timerId"], "OPEN_TIMERS_LIMIT_EXCEEDED", decision_id=history.last_id)
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+
+        assert decision_types(self.replay(history)) == ["ScheduleActivityTask"]
+
+    def test_each_refused_activity_gets_its_own_outcome(self, create_activity_type):
+        history = builder.History(TwoActivitiesWorkflow, input={})
+        history.add_decision_task_completed()
+        decision_id = history.last_id
+        causes = {
+            "activity-tests.data.activities.increment-1": "OPERATION_NOT_PERMITTED",
+            "activity-tests.data.activities.increment-2": "ACTIVITY_TYPE_DEPRECATED",
+        }
+        for activity_id, cause in causes.items():
+            history.add_activity_task_schedule_failed(
+                activity_id, decision_id, {"name": increment.name, "version": increment.version}, cause
+            )
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+
+        assert decision_types(self.replay(history, TwoActivitiesWorkflow)) == ["CompleteWorkflowExecution"]
+        assert [f.exception.reason for f in TwoActivitiesWorkflow.futures] == list(causes.values())
 
 
 @activity.with_attributes(raises_on_failure=True)

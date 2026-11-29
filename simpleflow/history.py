@@ -181,13 +181,19 @@ class History:
                 # in ``retry``.  As the state of the event mutates, it
                 # corresponds to the last execution.
                 self._activities[event.activity_id].update(activity)
+                self._activities[event.activity_id].pop("schedule_failed_count", None)
         elif event.state == "schedule_failed":
+            previous = self._activities.get(event.activity_id, {})
             activity = {
                 "type": "activity",
+                "id": event.activity_id,
                 "state": event.state,
                 "cause": event.cause,
                 "activity_type": event.activity_type.copy(),
+                "schedule_failed_id": event.id,
                 "schedule_failed_timestamp": event.timestamp,
+                "schedule_failed_count": previous.get("schedule_failed_count", 0) + 1,
+                "decision_task_completed_event_id": event.decision_task_completed_event_id,
             }
 
             if event.activity_id not in self._activities:
@@ -808,6 +814,7 @@ class History:
             "event_id",
             "started_event_id",
             "cancel_failed_event_id",
+            "schedule_failed_id",
         ):
             event_id = event.get(event_id_key)
             if event_id:

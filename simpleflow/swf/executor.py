@@ -46,6 +46,15 @@ __all__ = ["Executor"]
 NOTSET = object()
 
 TRANSIENT_START_TIMER_FAILED_CAUSES = frozenset({"TIMER_CREATION_RATE_EXCEEDED", "OPEN_TIMERS_LIMIT_EXCEEDED"})
+TRANSIENT_SCHEDULE_ACTIVITY_FAILED_CAUSES = frozenset(
+    {
+        "ACTIVITY_CREATION_RATE_EXCEEDED",
+        "ACTIVITY_ID_ALREADY_IN_USE",
+        "ACTIVITY_TYPE_DOES_NOT_EXIST",
+        "OPEN_ACTIVITIES_LIMIT_EXCEEDED",
+    }
+)
+SCHEDULE_ACTIVITY_RETRY_MAX_DELAY = 300
 
 
 # if "poll_for_activity_task" doesn't contain a "taskToken"
@@ -247,14 +256,6 @@ class Executor(executor.Executor):
 
         if state == "scheduled":
             pass
-        elif state == "schedule_failed":
-            name = event["activity_type"]["name"]
-            version = event["activity_type"]["version"]
-            if event["cause"] == "ACTIVITY_TYPE_DOES_NOT_EXIST" and (name, version) not in self.created_activity_types:
-                self.create_activity_type(name, version)
-                return None
-            logger.info(f"failed to schedule {name}: {event['cause']}")
-            return None
         elif state == "started":
             future.set_running()
         elif state == "completed":
@@ -564,9 +565,10 @@ class Executor(executor.Executor):
         """
         Resume an activity task.
         """
+        if event["state"] == "schedule_failed":
+            return self.resume_refused_activity(a_task, event)
+
         future = self._get_future_from_activity_event(event)
-        if not future:  # schedule failed, maybe OK later.
-            return None
 
         if not future.finished:  # Still pending or running...
             return future
@@ -575,6 +577,46 @@ class Executor(executor.Executor):
             return future
 
         return self.handle_failure(event, future, a_task, exceptions.TaskException)
+
+    def resume_refused_activity(
+        self, a_task: ActivityTask, event: dict[str, Any]
+    ) -> futures.Future | tuple[futures.Future | None, SwfTask] | None:
+        """
+        A transient refusal schedules the activity again after a timer, whose delay doubles with each
+        refusal in a row. Any other refusal is a failed attempt: earlier failures and the refusals in a
+        row count towards its `retry`.
+        """
+        name = event["activity_type"]["name"]
+        cause = event["cause"]
+        if cause not in TRANSIENT_SCHEDULE_ACTIVITY_FAILED_CAUSES:
+            logger.info(f"failed to schedule {name}: {cause}")
+            future = futures.Future()
+            future.set_exception(exceptions.TaskFailed(name=a_task.id, reason=cause))
+            attempt = {**event, "retry": event.get("retry", -1) + event["schedule_failed_count"]}
+            return self.handle_failure(attempt, future, a_task, exceptions.TaskException)
+
+        timer = self._history.timers.get(self.get_schedule_retry_timer_id(a_task, event))
+        if timer is None:
+            count = event["schedule_failed_count"]
+            if cause == "ACTIVITY_TYPE_DOES_NOT_EXIST":
+                version = event["activity_type"]["version"]
+                if (name, version) not in self.created_activity_types:
+                    self.create_activity_type(name, version)
+                if count == 1:
+                    return None
+            delay = min(2**count, SCHEDULE_ACTIVITY_RETRY_MAX_DELAY)
+            logger.info(f"failed to schedule {name}: {cause}, scheduling it again in {delay}s")
+            return None, TimerTask(self.get_schedule_retry_timer_id(a_task, event), delay, None)
+        if timer["state"] == "started":
+            return futures.Future()
+        return None
+
+    @staticmethod
+    def get_schedule_retry_timer_id(a_task: ActivityTask, event: dict[str, Any]) -> str:
+        timer_id = f"__simpleflow_schedule_{event['schedule_failed_id']}_{a_task.id}"
+        if len(timer_id) > 256:
+            timer_id = timer_id[0:223] + "-" + hashlib.md5(timer_id.encode()).hexdigest()  # nosec
+        return timer_id
 
     def resume_child_workflow(self, a_workflow: WorkflowTask, event: dict[str, Any]) -> futures.Future | None:
         """
