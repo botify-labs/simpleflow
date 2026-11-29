@@ -181,13 +181,19 @@ class History:
                 # in ``retry``.  As the state of the event mutates, it
                 # corresponds to the last execution.
                 self._activities[event.activity_id].update(activity)
+                self._activities[event.activity_id].pop("schedule_failed_count", None)
         elif event.state == "schedule_failed":
+            previous = self._activities.get(event.activity_id, {})
             activity = {
                 "type": "activity",
+                "id": event.activity_id,
                 "state": event.state,
                 "cause": event.cause,
                 "activity_type": event.activity_type.copy(),
+                "schedule_failed_id": event.id,
                 "schedule_failed_timestamp": event.timestamp,
+                "schedule_failed_count": previous.get("schedule_failed_count", 0) + 1,
+                "decision_task_completed_event_id": event.decision_task_completed_event_id,
             }
 
             if event.activity_id not in self._activities:
@@ -254,13 +260,14 @@ class History:
                 activity["retry"] = 0
             else:
                 activity["retry"] += 1
-        elif event.state == "cancelled":
+        elif event.state == "canceled":
             activity = get_activity()
             activity.update(
                 {
                     "state": event.state,
                     "details": getattr(event, "details", ""),
-                    "cancelled_timestamp": event.timestamp,
+                    "canceled_id": event.id,
+                    "canceled_timestamp": event.timestamp,
                 }
             )
         elif event.state == "cancel_requested":
@@ -342,6 +349,7 @@ class History:
                     )
                 self._child_workflows[event.workflow_id].update(workflow)
         elif event.state == "start_failed":
+            previous = self._child_workflows.get(event.workflow_id, {})
             workflow = {
                 "type": "child_workflow",
                 "id": event.workflow_id,
@@ -352,6 +360,7 @@ class History:
                 "control": event.control,
                 "start_failed_id": event.id,
                 "start_failed_timestamp": event.timestamp,
+                "start_failed_count": previous.get("start_failed_count", 0) + 1,
                 "decision_task_completed_event_id": event.decision_task_completed_event_id,
             }
             if event.workflow_id not in self._child_workflows:
@@ -370,6 +379,7 @@ class History:
                     "started_timestamp": event.timestamp,
                 }
             )
+            workflow.pop("start_failed_count", None)
         elif event.state == "completed":
             workflow = get_workflow()
             workflow.update(
@@ -486,7 +496,7 @@ class History:
                     "result": getattr(event, "result", None),
                 }
             )
-        elif event.state == "cancelled":
+        elif event.state == "canceled":
             self._workflow.update(
                 {
                     "state": event.state,
@@ -807,6 +817,8 @@ class History:
             "event_id",
             "started_event_id",
             "cancel_failed_event_id",
+            "schedule_failed_id",
+            "start_failed_id",
         ):
             event_id = event.get(event_id_key)
             if event_id:

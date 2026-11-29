@@ -58,7 +58,11 @@ class ActivityTaskEventDict(TypedDict):
     result: Any
     reason: str | None
     details: str | None
-    cancelled_timestamp: datetime
+    canceled_id: int
+    canceled_timestamp: datetime
+    schedule_failed_id: int
+    schedule_failed_timestamp: datetime
+    schedule_failed_count: int
 
 
 class CompiledActivityTaskEvent(CompiledEvent):
