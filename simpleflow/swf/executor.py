@@ -598,6 +598,9 @@ class Executor(executor.Executor):
         SWF refused to schedule an activity or start a child workflow. A transient refusal tries again
         after a timer, whose delay doubles with each refusal in a row. Any other refusal is a failed
         attempt: earlier failures and the refusals in a row count towards the task's `retry`.
+
+        If that timer is refused too: too many open timers waits for the next decision, which one of
+        them firing brings; a throttled one starts again; any other cause fails the attempt.
         """
         refusal = event["state"]
         name = task_type["name"]
@@ -605,24 +608,48 @@ class Executor(executor.Executor):
         count = event[f"{refusal}_count"]
         if cause not in transient_causes:
             logger.info(f"{refusal}: {name}: {cause}")
-            future = futures.Future()
-            future.set_exception(exceptions.TaskFailed(name=a_task.id, reason=cause))
-            attempt = {**event, "retry": event.get("retry", -1) + count}
-            return self.handle_failure(attempt, future, a_task, exception_class)
+            return self.fail_refused_attempt(a_task, event, exceptions.TaskFailed(a_task.id, cause), exception_class)
 
         timer_id = self.get_refused_task_timer_id(a_task, event)
+        delay = min(2**count, REFUSED_TASK_RETRY_MAX_DELAY)
         timer = self._history.timers.get(timer_id)
         if timer is None:
             if cause == type_missing_cause:
                 create_type(name, task_type["version"])
                 if count == 1:
                     return None
-            delay = min(2**count, REFUSED_TASK_RETRY_MAX_DELAY)
             logger.info(f"{refusal}: {name}: {cause}, trying again in {delay}s")
             return None, TimerTask(timer_id, delay, None)
         if timer["state"] == "started":
             return futures.Future()
-        return None
+        if timer["state"] != "start_failed":
+            return None
+
+        timer_cause = timer["cause"]
+        if timer_cause == "TIMER_CREATION_RATE_EXCEEDED" or (
+            timer_cause == "OPEN_TIMERS_LIMIT_EXCEEDED" and self.decided_since(timer["start_failed_event_id"])
+        ):
+            logger.info(f"{refusal}: {name}: timer {timer_id} refused ({timer_cause}), starting it again")
+            return None, TimerTask(timer_id, delay, None)
+        if timer_cause == "OPEN_TIMERS_LIMIT_EXCEEDED":
+            return futures.Future()
+        exception = exceptions.TaskFailed(a_task.id, cause, f"backoff timer {timer_id} refused: {timer_cause}")
+        return self.fail_refused_attempt(a_task, event, exception, exception_class)
+
+    def fail_refused_attempt(
+        self,
+        a_task: ActivityTask | WorkflowTask,
+        event: dict[str, Any],
+        exception: exceptions.TaskFailed,
+        exception_class: type[Exception],
+    ) -> futures.Future | tuple[futures.Future | None, SwfTask] | None:
+        future = futures.Future()
+        future.set_exception(exception)
+        attempt = {**event, "retry": event.get("retry", -1) + event[f"{event['state']}_count"]}
+        return self.handle_failure(attempt, future, a_task, exception_class)
+
+    def decided_since(self, event_id: int) -> bool:
+        return any(e.type == "DecisionTask" and e.state == "completed" for e in self._history.events[event_id:])
 
     @staticmethod
     def get_refused_task_timer_id(a_task: ActivityTask | WorkflowTask, event: dict[str, Any]) -> str:

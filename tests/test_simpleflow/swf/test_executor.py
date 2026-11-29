@@ -815,17 +815,6 @@ class TestRefusedScheduleReplay(unittest.TestCase):
         assert decision_types(self.replay(history, IgnoreFailuresWorkflow)) == ["CompleteWorkflowExecution"]
         assert IgnoreFailuresWorkflow.contexts == [("OPERATION_NOT_PERMITTED", activity_id, 1)]
 
-    def test_a_refused_backoff_timer_schedules_the_activity_at_once(self, create_activity_type):
-        history = builder.History(OneActivityWorkflow, input={})
-        self.refuse(history, "OPEN_ACTIVITIES_LIMIT_EXCEEDED")
-        timer = timer_attributes(self.replay(history))
-        history.add_decision_task_completed()
-        history.add_timer_start_failed(timer["timerId"], "OPEN_TIMERS_LIMIT_EXCEEDED", decision_id=history.last_id)
-        history.add_decision_task_scheduled()
-        history.add_decision_task_started()
-
-        assert decision_types(self.replay(history)) == ["ScheduleActivityTask"]
-
     def test_each_refused_activity_gets_its_own_outcome(self, create_activity_type):
         history = builder.History(TwoActivitiesWorkflow, input={})
         history.add_decision_task_completed()
@@ -1006,6 +995,114 @@ class TestRefusedChildStartReplay(unittest.TestCase):
 
         assert decision_types(decisions) == ["CompleteWorkflowExecution"]
         assert [f.exception.reason for f in TwoOptionalChildrenWorkflow.futures] == causes
+
+
+def refuse_timer(history, timer, cause):
+    history.add_decision_task_completed()
+    history.add_timer_start_failed(timer["timerId"], cause, decision_id=history.last_id)
+    history.add_decision_task_scheduled()
+    history.add_decision_task_started()
+
+
+def wake_up(history):
+    history.add_decision_task_completed()
+    history.add_signal("wake_up")
+    history.add_decision_task_scheduled()
+    history.add_decision_task_started()
+
+
+@mock.patch.object(Executor, "create_activity_type")
+class TestRefusedBackoffTimerReplay(unittest.TestCase):
+    @staticmethod
+    def refused_activity(workflow=OneActivityWorkflow, activity_=increment):
+        history = builder.History(workflow, input={})
+        TestRefusedScheduleReplay.refuse(
+            history, "OPEN_ACTIVITIES_LIMIT_EXCEEDED", activity_id=f"activity-{activity_.name}-1", activity=activity_
+        )
+        return history
+
+    @staticmethod
+    def refused_child():
+        history = builder.History(ParentWorkflow, input={})
+        (workflow_id,) = child_ids(replay_decisions(ParentWorkflow, builder.History(ParentWorkflow, input={})))
+        history.add_decision_task_completed()
+        history.add_child_workflow_start_failed(
+            ChildWorkflow, workflow_id, "OPEN_CHILDREN_LIMIT_EXCEEDED", decision_id=history.last_id
+        )
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+        return history
+
+    def cases(self):
+        return (
+            ("activity", OneActivityWorkflow, self.refused_activity),
+            ("child workflow", ParentWorkflow, self.refused_child),
+        )
+
+    def test_too_many_open_timers_waits_for_another_event(self, create_activity_type):
+        for kind, workflow, refused in self.cases():
+            with self.subTest(kind):
+                history = refused()
+                timer = timer_attributes(replay_decisions(workflow, history))
+                refuse_timer(history, timer, "OPEN_TIMERS_LIMIT_EXCEEDED")
+
+                assert replay_decisions(workflow, history) == []
+
+                wake_up(history)
+
+                assert timer_attributes(replay_decisions(workflow, history)) == timer
+
+    def test_waiting_survives_a_decision_timeout(self, create_activity_type):
+        history = self.refused_activity()
+        timer = timer_attributes(replay_decisions(OneActivityWorkflow, history))
+        refuse_timer(history, timer, "OPEN_TIMERS_LIMIT_EXCEEDED")
+        history.add_decision_task_timed_out()
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+
+        assert replay_decisions(OneActivityWorkflow, history) == []
+        assert not OneActivityWorkflow.future.finished
+
+    def test_a_throttled_timer_starts_again_at_once(self, create_activity_type):
+        for kind, workflow, refused in self.cases():
+            with self.subTest(kind):
+                history = refused()
+                timer = timer_attributes(replay_decisions(workflow, history))
+                refuse_timer(history, timer, "TIMER_CREATION_RATE_EXCEEDED")
+
+                assert timer_attributes(replay_decisions(workflow, history)) == timer
+
+    def test_an_otherwise_refused_timer_fails_the_attempt(self, create_activity_type):
+        history = self.refused_activity()
+        timer = timer_attributes(replay_decisions(OneActivityWorkflow, history))
+        refuse_timer(history, timer, "OPERATION_NOT_PERMITTED")
+
+        assert decision_types(replay_decisions(OneActivityWorkflow, history)) == ["CompleteWorkflowExecution"]
+        exception = OneActivityWorkflow.future.exception
+        assert exception.reason == "OPEN_ACTIVITIES_LIMIT_EXCEEDED"
+        assert "OPERATION_NOT_PERMITTED" in str(exception.details)
+
+        history = self.refused_activity(MandatoryActivityWorkflow, raise_on_failure)
+        timer = timer_attributes(replay_decisions(MandatoryActivityWorkflow, history))
+        refuse_timer(history, timer, "OPERATION_NOT_PERMITTED")
+
+        assert decision_types(replay_decisions(MandatoryActivityWorkflow, history)) == ["FailWorkflowExecution"]
+
+    def test_otherwise_refused_timers_use_up_the_retries(self, create_activity_type):
+        history = builder.History(MandatoryWithRetriesWorkflow, input={})
+        outcomes = []
+        for _ in range(mandatory_with_retries.retry + 1):
+            TestRefusedScheduleReplay.refuse(
+                history,
+                "OPEN_ACTIVITIES_LIMIT_EXCEEDED",
+                activity_id=f"activity-{mandatory_with_retries.name}-1",
+                activity=mandatory_with_retries,
+            )
+            timer = timer_attributes(replay_decisions(MandatoryWithRetriesWorkflow, history))
+            refuse_timer(history, timer, "OPERATION_NOT_PERMITTED")
+            outcomes.append(decision_types(replay_decisions(MandatoryWithRetriesWorkflow, history)))
+
+        assert outcomes == [["ScheduleActivityTask"], ["ScheduleActivityTask"], ["FailWorkflowExecution"]]
 
 
 @activity.with_attributes(raises_on_failure=True)
