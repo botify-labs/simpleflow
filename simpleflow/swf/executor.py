@@ -54,7 +54,15 @@ TRANSIENT_SCHEDULE_ACTIVITY_FAILED_CAUSES = frozenset(
         "OPEN_ACTIVITIES_LIMIT_EXCEEDED",
     }
 )
-SCHEDULE_ACTIVITY_RETRY_MAX_DELAY = 300
+TRANSIENT_START_CHILD_WORKFLOW_FAILED_CAUSES = frozenset(
+    {
+        "CHILD_CREATION_RATE_EXCEEDED",
+        "OPEN_CHILDREN_LIMIT_EXCEEDED",
+        "OPEN_WORKFLOWS_LIMIT_EXCEEDED",
+        "WORKFLOW_TYPE_DOES_NOT_EXIST",
+    }
+)
+REFUSED_TASK_RETRY_MAX_DELAY = 300
 
 
 # if "poll_for_activity_task" doesn't contain a "taskToken"
@@ -279,6 +287,8 @@ class Executor(executor.Executor):
         return future
 
     def create_activity_type(self, name: str, version: str) -> None:
+        if (name, version) in self.created_activity_types:
+            return
         self.created_activity_types.add((name, version))
         activity_type = simpleflow.swf.mapper.models.ActivityType(self.domain, name=name, version=version)
         logger.info(f"creating activity type {activity_type.name} in domain {self.domain.name}")
@@ -289,6 +299,15 @@ class Executor(executor.Executor):
                 f"oops: Activity type {activity_type.name} in domain {self.domain.name} already exists,"
                 f" creation failed, continuing..."
             )
+
+    def create_workflow_type(self, name: str, version: str) -> None:
+        workflow_type = simpleflow.swf.mapper.models.WorkflowType(self.domain, name=name, version=version)
+        logger.info(f"Creating workflow type {workflow_type.name} in domain {self.domain.name}")
+        try:
+            workflow_type.save()
+        except simpleflow.swf.mapper.exceptions.AlreadyExistsError:
+            # Could have be created by a concurrent workflow execution.
+            pass
 
     def _get_future_from_child_workflow_event(self, event: dict[str, Any]) -> futures.Future | None:
         """Maps a child workflow event to a Future with the corresponding
@@ -302,27 +321,6 @@ class Executor(executor.Executor):
 
         if state == "start_initiated":
             pass  # future._state = futures.PENDING
-        elif state == "start_failed":
-            if event["cause"] == "WORKFLOW_TYPE_DOES_NOT_EXIST":
-                workflow_type = simpleflow.swf.mapper.models.WorkflowType(
-                    self.domain,
-                    name=event["name"],
-                    version=event["version"],
-                )
-                logger.info(f"Creating workflow type {workflow_type.name} in domain {self.domain.name}")
-                try:
-                    workflow_type.save()
-                except simpleflow.swf.mapper.exceptions.AlreadyExistsError:
-                    # Could have be created by a concurrent workflow execution.
-                    pass
-                return None
-            future.set_exception(
-                exceptions.TaskFailed(
-                    name=event["id"],
-                    reason=event["cause"],
-                    details=event.get("details"),
-                )
-            )
         elif state == "started":
             future.set_running()
         elif state == "completed":
@@ -566,7 +564,15 @@ class Executor(executor.Executor):
         Resume an activity task.
         """
         if event["state"] == "schedule_failed":
-            return self.resume_refused_activity(a_task, event)
+            return self.resume_refused_task(
+                a_task,
+                event,
+                event["activity_type"],
+                TRANSIENT_SCHEDULE_ACTIVITY_FAILED_CAUSES,
+                "ACTIVITY_TYPE_DOES_NOT_EXIST",
+                self.create_activity_type,
+                exceptions.TaskException,
+            )
 
         future = self._get_future_from_activity_event(event)
 
@@ -578,42 +584,50 @@ class Executor(executor.Executor):
 
         return self.handle_failure(event, future, a_task, exceptions.TaskException)
 
-    def resume_refused_activity(
-        self, a_task: ActivityTask, event: dict[str, Any]
+    def resume_refused_task(
+        self,
+        a_task: ActivityTask | WorkflowTask,
+        event: dict[str, Any],
+        task_type: dict[str, str],
+        transient_causes: frozenset[str],
+        type_missing_cause: str,
+        create_type: Callable[[str, str], None],
+        exception_class: type[Exception],
     ) -> futures.Future | tuple[futures.Future | None, SwfTask] | None:
         """
-        A transient refusal schedules the activity again after a timer, whose delay doubles with each
-        refusal in a row. Any other refusal is a failed attempt: earlier failures and the refusals in a
-        row count towards its `retry`.
+        SWF refused to schedule an activity or start a child workflow. A transient refusal tries again
+        after a timer, whose delay doubles with each refusal in a row. Any other refusal is a failed
+        attempt: earlier failures and the refusals in a row count towards the task's `retry`.
         """
-        name = event["activity_type"]["name"]
+        refusal = event["state"]
+        name = task_type["name"]
         cause = event["cause"]
-        if cause not in TRANSIENT_SCHEDULE_ACTIVITY_FAILED_CAUSES:
-            logger.info(f"failed to schedule {name}: {cause}")
+        count = event[f"{refusal}_count"]
+        if cause not in transient_causes:
+            logger.info(f"{refusal}: {name}: {cause}")
             future = futures.Future()
             future.set_exception(exceptions.TaskFailed(name=a_task.id, reason=cause))
-            attempt = {**event, "retry": event.get("retry", -1) + event["schedule_failed_count"]}
-            return self.handle_failure(attempt, future, a_task, exceptions.TaskException)
+            attempt = {**event, "retry": event.get("retry", -1) + count}
+            return self.handle_failure(attempt, future, a_task, exception_class)
 
-        timer = self._history.timers.get(self.get_schedule_retry_timer_id(a_task, event))
+        timer_id = self.get_refused_task_timer_id(a_task, event)
+        timer = self._history.timers.get(timer_id)
         if timer is None:
-            count = event["schedule_failed_count"]
-            if cause == "ACTIVITY_TYPE_DOES_NOT_EXIST":
-                version = event["activity_type"]["version"]
-                if (name, version) not in self.created_activity_types:
-                    self.create_activity_type(name, version)
+            if cause == type_missing_cause:
+                create_type(name, task_type["version"])
                 if count == 1:
                     return None
-            delay = min(2**count, SCHEDULE_ACTIVITY_RETRY_MAX_DELAY)
-            logger.info(f"failed to schedule {name}: {cause}, scheduling it again in {delay}s")
-            return None, TimerTask(self.get_schedule_retry_timer_id(a_task, event), delay, None)
+            delay = min(2**count, REFUSED_TASK_RETRY_MAX_DELAY)
+            logger.info(f"{refusal}: {name}: {cause}, trying again in {delay}s")
+            return None, TimerTask(timer_id, delay, None)
         if timer["state"] == "started":
             return futures.Future()
         return None
 
     @staticmethod
-    def get_schedule_retry_timer_id(a_task: ActivityTask, event: dict[str, Any]) -> str:
-        timer_id = f"__simpleflow_schedule_{event['schedule_failed_id']}_{a_task.id}"
+    def get_refused_task_timer_id(a_task: ActivityTask | WorkflowTask, event: dict[str, Any]) -> str:
+        refusal = event["state"]
+        timer_id = f"__simpleflow_{refusal}_{event[f'{refusal}_id']}_{a_task.id}"
         if len(timer_id) > 256:
             timer_id = timer_id[0:223] + "-" + hashlib.md5(timer_id.encode()).hexdigest()  # nosec
         return timer_id
@@ -622,11 +636,18 @@ class Executor(executor.Executor):
         """
         Resume a child workflow.
         """
-        future = self._get_future_from_child_workflow_event(event)
+        if event["state"] == "start_failed":
+            return self.resume_refused_task(
+                a_workflow,
+                event,
+                event,
+                TRANSIENT_START_CHILD_WORKFLOW_FAILED_CAUSES,
+                "WORKFLOW_TYPE_DOES_NOT_EXIST",
+                self.create_workflow_type,
+                exceptions.WorkflowException,
+            )
 
-        if not future:
-            # WORKFLOW_TYPE_DOES_NOT_EXIST, will be created
-            return None
+        future = self._get_future_from_child_workflow_event(event)
 
         if not future.finished:  # Still pending or running...
             return future

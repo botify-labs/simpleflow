@@ -845,6 +845,169 @@ class TestRefusedScheduleReplay(unittest.TestCase):
         assert [f.exception.reason for f in TwoActivitiesWorkflow.futures] == list(causes.values())
 
 
+class ChildWorkflow(BaseTestWorkflow):
+    name = "child_workflow"
+
+    def run(self, x=0):
+        return x
+
+
+class ChildWithRetriesWorkflow(ChildWorkflow):
+    name = "child_with_retries"
+    retry = 2
+
+
+class OptionalChildWorkflow(ChildWorkflow):
+    name = "optional_child"
+    raises_on_failure = False
+
+
+class ParentWorkflow(BaseTestWorkflow):
+    child = ChildWorkflow
+    futures = None
+    contexts: ClassVar[list] = []
+
+    def run(self):
+        type(self).futures = [self.submit(type(self).child)]
+        futures.wait(*type(self).futures)
+
+
+class ParentWithRetriesWorkflow(ParentWorkflow):
+    child = ChildWithRetriesWorkflow
+
+
+class TwoOptionalChildrenWorkflow(ParentWorkflow):
+    def run(self):
+        type(self).futures = [self.submit(OptionalChildWorkflow, 1), self.submit(OptionalChildWorkflow, 2)]
+        futures.wait(*type(self).futures)
+
+
+class IgnoreChildFailuresWorkflow(ParentWorkflow):
+    def on_task_failure(self, failure_context):
+        type(self).contexts.append(
+            (failure_context.exception.reason, failure_context.event["id"], failure_context.attempt_number)
+        )
+        return failure_context.decide_ignore()
+
+
+def child_ids(decisions):
+    return [
+        d["startChildWorkflowExecutionDecisionAttributes"]["workflowId"]
+        for d in decisions
+        if d["decisionType"] == "StartChildWorkflowExecution"
+    ]
+
+
+@mock.patch("simpleflow.swf.mapper.models.WorkflowType.save")
+class TestRefusedChildStartReplay(unittest.TestCase):
+    TRANSIENT_CAUSES = ("CHILD_CREATION_RATE_EXCEEDED", "OPEN_CHILDREN_LIMIT_EXCEEDED", "OPEN_WORKFLOWS_LIMIT_EXCEEDED")
+
+    @staticmethod
+    def replay(history, workflow):
+        workflow.futures = None
+        return replay_decisions(workflow, history)
+
+    def refuse(self, history, workflow, cause, children=None):
+        child = children or workflow.child
+        (workflow_id,) = child_ids(self.replay(builder.History(workflow, input={}), workflow))
+        history.add_decision_task_completed()
+        history.add_child_workflow_start_failed(child, workflow_id, cause, decision_id=history.last_id)
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+        return workflow_id
+
+    def test_a_first_missing_type_is_created_and_started_again_at_once(self, save):
+        history = builder.History(ParentWorkflow, input={})
+        self.refuse(history, ParentWorkflow, "WORKFLOW_TYPE_DOES_NOT_EXIST")
+
+        assert decision_types(self.replay(history, ParentWorkflow)) == ["StartChildWorkflowExecution"]
+        save.assert_called_once_with()
+
+    def test_a_transient_refusal_waits_for_a_timer(self, save):
+        for causes in [(c,) for c in self.TRANSIENT_CAUSES] + [("WORKFLOW_TYPE_DOES_NOT_EXIST",) * 2]:
+            with self.subTest(causes=causes):
+                history = builder.History(ParentWorkflow, input={})
+                for cause in causes:
+                    self.refuse(history, ParentWorkflow, cause)
+
+                decisions = self.replay(history, ParentWorkflow)
+
+                assert decision_types(decisions) == ["StartTimer"]
+                assert timer_attributes(decisions)["startToFireTimeout"] == str(2 ** len(causes))
+
+    def test_the_child_is_started_once_its_timer_fired(self, save):
+        history = builder.History(ParentWorkflow, input={})
+        self.refuse(history, ParentWorkflow, "CHILD_CREATION_RATE_EXCEEDED")
+        timer = timer_attributes(self.replay(history, ParentWorkflow))
+        history.add_decision_task_completed()
+        history.add_timer_started(timer["timerId"], timer["startToFireTimeout"], decision_id=history.last_id)
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+
+        assert self.replay(history, ParentWorkflow) == []
+
+        history.add_decision_task_completed()
+        history.add_timer_fired(timer["timerId"], history.last_id)
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+
+        assert decision_types(self.replay(history, ParentWorkflow)) == ["StartChildWorkflowExecution"]
+
+    def test_the_delay_restarts_after_the_child_started(self, save):
+        history = builder.History(ParentWithRetriesWorkflow, input={})
+        workflow_id = self.refuse(history, ParentWithRetriesWorkflow, "CHILD_CREATION_RATE_EXCEEDED")
+        self.refuse(history, ParentWithRetriesWorkflow, "CHILD_CREATION_RATE_EXCEEDED")
+        assert timer_attributes(self.replay(history, ParentWithRetriesWorkflow))["startToFireTimeout"] == "4"
+
+        history.add_decision_task_completed()
+        history.add_child_workflow(ChildWithRetriesWorkflow, last_state="failed", workflow_id=workflow_id)
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+        assert decision_types(self.replay(history, ParentWithRetriesWorkflow)) == ["StartChildWorkflowExecution"]
+        self.refuse(history, ParentWithRetriesWorkflow, "CHILD_CREATION_RATE_EXCEEDED")
+
+        assert timer_attributes(self.replay(history, ParentWithRetriesWorkflow))["startToFireTimeout"] == "2"
+
+    def test_permanent_refusals_use_up_the_retries(self, save):
+        history = builder.History(ParentWithRetriesWorkflow, input={})
+        outcomes = []
+        for _ in range(ChildWithRetriesWorkflow.retry + 1):
+            self.refuse(history, ParentWithRetriesWorkflow, "WORKFLOW_TYPE_DEPRECATED")
+            outcomes.append(decision_types(self.replay(history, ParentWithRetriesWorkflow)))
+
+        assert outcomes == [
+            ["StartChildWorkflowExecution"],
+            ["StartChildWorkflowExecution"],
+            ["FailWorkflowExecution"],
+        ]
+
+    def test_a_permanent_refusal_reaches_on_task_failure(self, save):
+        IgnoreChildFailuresWorkflow.contexts = []
+        history = builder.History(IgnoreChildFailuresWorkflow, input={})
+        workflow_id = self.refuse(history, IgnoreChildFailuresWorkflow, "OPERATION_NOT_PERMITTED")
+
+        assert decision_types(self.replay(history, IgnoreChildFailuresWorkflow)) == ["CompleteWorkflowExecution"]
+        assert IgnoreChildFailuresWorkflow.contexts == [("OPERATION_NOT_PERMITTED", workflow_id, 1)]
+
+    def test_each_refused_child_gets_its_own_outcome(self, save):
+        history = builder.History(TwoOptionalChildrenWorkflow, input={})
+        workflow_ids = child_ids(
+            self.replay(builder.History(TwoOptionalChildrenWorkflow, input={}), TwoOptionalChildrenWorkflow)
+        )
+        causes = ["OPERATION_NOT_PERMITTED", "WORKFLOW_TYPE_DEPRECATED"]
+        history.add_decision_task_completed()
+        decision_id = history.last_id
+        for workflow_id, cause in zip(workflow_ids, causes):
+            history.add_child_workflow_start_failed(OptionalChildWorkflow, workflow_id, cause, decision_id=decision_id)
+        history.add_decision_task_scheduled()
+        history.add_decision_task_started()
+
+        decisions = self.replay(history, TwoOptionalChildrenWorkflow)
+
+        assert decision_types(decisions) == ["CompleteWorkflowExecution"]
+        assert [f.exception.reason for f in TwoOptionalChildrenWorkflow.futures] == causes
+
+
 @activity.with_attributes(raises_on_failure=True)
 def print_me_n_times(s, n, raises=False):
     if raises:

@@ -456,6 +456,29 @@ class History(simpleflow.swf.mapper.models.History):
 
         return self
 
+    def add_child_workflow_start_failed(self, workflow, workflow_id, cause, decision_id=0, initiated_id=0):
+        self.events.append(
+            EventFactory(
+                {
+                    "eventId": self.next_id,
+                    "eventType": "StartChildWorkflowExecutionFailed",
+                    "eventTimestamp": new_timestamp_string(),
+                    "startChildWorkflowExecutionFailedEventAttributes": {
+                        "cause": cause,
+                        "decisionTaskCompletedEventId": decision_id,
+                        "initiatedEventId": initiated_id,
+                        "workflowId": workflow_id,
+                        "workflowType": {
+                            "name": workflow.name,
+                            "version": workflow.version,
+                        },
+                    },
+                }
+            )
+        )
+
+        return self
+
     def add_child_workflow_started(self, initiated_id):
         initiated_event = self.events[initiated_id - 1]
         workflow_id = initiated_event.workflow_id
