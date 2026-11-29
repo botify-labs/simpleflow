@@ -140,6 +140,23 @@ class TestCaseNotNeedingDomain(unittest.TestCase):
                 assert decision["decisionType"] == "ScheduleActivityTask"
                 assert decision["scheduleActivityTaskDecisionAttributes"]["activityId"] == RETRIED_ACTIVITY_ID
 
+    def test_a_retry_timer_refused_for_too_many_open_timers_waits_for_the_next_decision(self):
+        for earlier_retries in (0, 1):
+            with self.subTest(earlier_retries=earlier_retries):
+                history, retry_timer = history_with_a_refused_retry_timer("OPEN_TIMERS_LIMIT_EXCEEDED", earlier_retries)
+
+                assert replay_decisions(RetryLaterWorkflow, history) == []
+
+                history.add_decision_task_timed_out()
+                history.add_decision_task_scheduled()
+                history.add_decision_task_started()
+
+                assert replay_decisions(RetryLaterWorkflow, history) == []
+
+                wake_up(history)
+
+                assert replay_decisions(RetryLaterWorkflow, history) == [retry_timer]
+
     def test_a_retry_timer_refused_for_good_fails_the_task(self):
         for earlier_retries in (0, 1):
             with self.subTest(earlier_retries=earlier_retries):

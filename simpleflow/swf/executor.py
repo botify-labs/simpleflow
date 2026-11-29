@@ -720,6 +720,11 @@ class Executor(executor.Executor):
     ) -> futures.Future | tuple[futures.Future | None, ActivityTask | WorkflowTask | TimerTask] | None:
         timer = self.find_timer_associated_with(event, swf_task)
         if timer and timer["state"] == "start_failed" and timer["cause"] in TRANSIENT_START_TIMER_FAILED_CAUSES:
+            if timer["cause"] == "OPEN_TIMERS_LIMIT_EXCEEDED" and not self.decided_since(
+                timer["start_failed_event_id"]
+            ):
+                logger.info(f"handle_failure: retry timer {timer['id']} refused ({timer['cause']}), waiting")
+                return futures.Future(), swf_task
             logger.info(f"handle_failure: retry timer {timer['id']} refused ({timer['cause']}), starting it again")
             timer = None
         if timer:
