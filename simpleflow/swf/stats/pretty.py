@@ -109,19 +109,14 @@ def get_name(task: dict[str, Any]) -> str | None:
 def info(workflow_execution: WorkflowExecution) -> tuple[Sequence, Sequence]:
     history = History(workflow_execution.history())
     history.parse()
+    workflow_input = history.events[0].input
 
     if history.tasks:
-        first_event = history.tasks[0]
-        first_timestamp = get_task_timestamp(first_event)
-        last_event = history.tasks[-1]
-        last_timestamp = get_task_timestamp(last_event)
-        workflow_input = first_event.get("input")
+        first_timestamp = get_task_timestamp(history.tasks[0])
+        last_timestamp = get_task_timestamp(history.tasks[-1])
     else:
-        first_event = history.events[0]
-        first_timestamp = first_event.timestamp
-        last_event = history.events[-1]
-        last_timestamp = last_event.timestamp
-        workflow_input = first_event.input
+        first_timestamp = history.events[0].timestamp
+        last_timestamp = history.events[-1].timestamp
 
     execution_time = (last_timestamp - first_timestamp).total_seconds()
 

@@ -104,7 +104,7 @@ class TestPrettyWithIncompleteActivityEntries(unittest.TestCase):
     def test_info(self):
         header, rows = pretty.info(self.execution)
 
-        assert dict(zip(header, rows[0]))["input"] is None
+        assert dict(zip(header, rows[0]))["input"] == {}
 
 
 class TestPrettyInfoTimestamps(unittest.TestCase):
@@ -143,3 +143,31 @@ class TestPrettyInfoTimestamps(unittest.TestCase):
 
         expected = (child["initiated_event_timestamp"] - activity["scheduled_timestamp"]).total_seconds()
         assert self.info(swf_history)["execution_time"] == expected
+
+
+class TestPrettyInfoInput(unittest.TestCase):
+    def info_input(self, swf_history):
+        execution = mock.Mock(tag_list=[])
+        execution.history.return_value = swf_history
+        header, rows = pretty.info(execution)
+        return dict(zip(header, rows[0]))["input"]
+
+    def test_the_workflow_input_not_the_first_activity_input(self):
+        swf_history = builder.History(BaseTestWorkflow, input={"args": [1]})
+        swf_history.add_decision_task_completed()
+        swf_history.add_activity_task(
+            increment, swf_history.last_id, last_state="scheduled", activity_id=SCHEDULED_ID, input={"args": [2]}
+        )
+
+        assert self.info_input(swf_history) == {"args": [1]}
+
+    def test_the_workflow_input_not_the_first_signal_input(self):
+        swf_history = builder.History(BaseTestWorkflow, input={"args": [1]})
+        swf_history.add_signal("a_signal", input={"x": 3})
+
+        assert self.info_input(swf_history) == {"args": [1]}
+
+    def test_the_workflow_input_without_tasks(self):
+        swf_history = builder.History(BaseTestWorkflow, input={"args": [1]})
+
+        assert self.info_input(swf_history) == {"args": [1]}
