@@ -43,6 +43,9 @@ POLL_PATH = "/poll-for-activity-task"
 # The proxy's SWF client gives up after SWF_READ_TIMEOUT; leave it time to answer.
 CLIENT_TIMEOUT = SWF_READ_TIMEOUT + 5
 OPERATION_NAME = "PollForActivityTask"
+# A connection that does not send its request in time would block the single-threaded server.
+REQUEST_TIMEOUT = 5
+MAX_REQUEST_SIZE = 64 * 1024
 
 
 class PollProxyHandler(BaseHTTPRequestHandler):
@@ -50,6 +53,7 @@ class PollProxyHandler(BaseHTTPRequestHandler):
     # HTTP/1.0: one request per connection. Keep-alive would let one worker hold the
     # single-threaded server.
     protocol_version = "HTTP/1.0"
+    timeout = REQUEST_TIMEOUT
 
     def do_POST(self) -> None:
         if self.path != POLL_PATH:
@@ -57,6 +61,8 @@ class PollProxyHandler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= MAX_REQUEST_SIZE:
+                raise ValueError(f"invalid Content-Length {length}")
             request = json.loads(self.rfile.read(length))
             domain = request["domain"]
             task_list = request["taskList"]["name"]

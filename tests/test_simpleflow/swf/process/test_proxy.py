@@ -116,6 +116,19 @@ def test_bad_request(server, swf):
     swf.poll_for_activity_task.assert_not_called()
 
 
+@pytest.mark.parametrize("request_start", [b"", b"POST /poll-for-activity-task HTTP/1.0\r\nContent-Length: -1\r\n\r\n"])
+def test_a_stalled_connection_does_not_block_the_proxy(server, swf, monkeypatch, request_start):
+    monkeypatch.setattr(proxy.PollProxyHandler, "timeout", 0.1)
+    swf.poll_for_activity_task.return_value = TASK
+    with socket.create_connection(server.server_address) as stalled:
+        stalled.sendall(request_start)
+        thread = serve(server)  # serves the stalled connection
+        thread.join(5)
+        assert not thread.is_alive()
+
+        assert poll(server) == TASK
+
+
 def test_does_not_poll_for_a_worker_that_left(server, swf):
     send_and_leave(server)
     server.handle_request()
