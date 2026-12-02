@@ -20,6 +20,7 @@ from simpleflow.process import Supervisor, with_state
 from simpleflow.swf.mapper.models.activity import ActivityTask as BaseActivityTask
 from simpleflow.swf.mapper.responses import Response
 from simpleflow.swf.process.poller import Poller
+from simpleflow.swf.process.worker import proxy as poll_proxy
 from simpleflow.swf.task import ActivityTask
 from simpleflow.swf.utils import sanitize_activity_context
 from simpleflow.utils import format_exc, format_exc_type, json_dumps
@@ -50,10 +51,11 @@ class ActivityPoller(Poller, simpleflow.swf.mapper.actors.ActivityWorker):
         middlewares: dict[str, list[str]] | None = None,
         heartbeat: int = 60,
         poll_data: str | None = None,
+        proxy: str | None = None,
     ) -> None:
         """
         :param middlewares: Paths to middleware functions to execute before and after any Activity
-        :param process_mode: Whether to process locally (default)
+        :param proxy: URL of a poll proxy to poll through instead of polling SWF directly
         """
         self.nb_retries = 3
         # heartbeat=0 is a special value to disable heartbeating. We want to
@@ -63,6 +65,7 @@ class ActivityPoller(Poller, simpleflow.swf.mapper.actors.ActivityWorker):
         self.middlewares = middlewares
 
         self.poll_data = poll_data
+        self.proxy = poll_proxy.check_proxy_url(proxy) if proxy else None
         super().__init__(domain, task_list)
 
     @property
@@ -77,6 +80,16 @@ class ActivityPoller(Poller, simpleflow.swf.mapper.actors.ActivityWorker):
         else:
             # we need to poll SWF's PollForActivityTask
             return simpleflow.swf.mapper.actors.ActivityWorker.poll(self, task_list, identity)
+
+    def poll_for_activity_task(
+        self,
+        domain: str,
+        task_list: str,
+        identity: str | None = None,
+    ) -> dict[str, Any]:
+        if self.proxy:
+            return poll_proxy.poll_for_activity_task(self.proxy, domain, task_list, identity=identity)
+        return super().poll_for_activity_task(domain, task_list, identity=identity)
 
     def fake_poll(self):
         polled_activity_data = json.loads(b64decode(self.poll_data))

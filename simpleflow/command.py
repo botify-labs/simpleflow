@@ -24,6 +24,7 @@ from simpleflow.history import History
 from simpleflow.settings import print_settings
 from simpleflow.swf import helpers
 from simpleflow.swf.process import decider, worker
+from simpleflow.swf.process.worker import proxy as poll_proxy
 from simpleflow.swf.stats import pretty
 from simpleflow.swf.task import ActivityTask
 from simpleflow.swf.utils import get_workflow_execution, set_workflow_class_name
@@ -610,6 +611,10 @@ def start_decider(
     "--poll-data",
     help="Provide a base64 encoded json dump of the SWF poll response, instead of polling SWF",
 )
+@click.option(
+    "--proxy",
+    help="Poll for activity tasks through this poll proxy (see proxy.start), e.g. http://127.0.0.1:4242",
+)
 @click.option("--one-task", is_flag=True, help="Run only one task and shut down (no supervisor).")
 @click.option(
     "--heartbeat",
@@ -631,6 +636,7 @@ def start_worker(
     heartbeat,
     one_task,
     poll_data,
+    proxy,
     middleware_pre_execution,
     middleware_post_execution,
 ):
@@ -653,7 +659,23 @@ def start_worker(
         heartbeat=heartbeat,
         one_task=one_task,
         poll_data=poll_data,
+        proxy=proxy,
     )
+
+
+@click.option("--port", "-p", type=int, default=poll_proxy.DEFAULT_PORT, show_default=True, help="Port to listen on.")
+@click.option(
+    "--host",
+    default=poll_proxy.DEFAULT_HOST,
+    show_default=True,
+    help="Address to listen on. Anyone reaching it gets activity tasks: keep it local.",
+)
+@cli.command(
+    "proxy.start",
+    help="Start a poll proxy: workers started with --proxy share its single SWF poll. Start it before the workers.",
+)
+def start_proxy(host: str, port: int) -> None:
+    poll_proxy.start(host=host, port=port)
 
 
 def create_unique_task_list(workflow_id=""):
