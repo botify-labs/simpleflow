@@ -11,6 +11,7 @@ def make_worker_poller(
     middlewares: dict[str, list[str]] | None,
     heartbeat: int,
     poll_data: str,
+    proxy: str | None = None,
 ) -> ActivityPoller:
     """
     Make a worker poller for the domain and task list.
@@ -22,6 +23,7 @@ def make_worker_poller(
         middlewares=middlewares,
         heartbeat=heartbeat,
         poll_data=poll_data,
+        proxy=proxy,
     )
 
 
@@ -33,6 +35,7 @@ def start(
     heartbeat: int = 60,
     one_task: bool = False,
     poll_data: str | None = None,
+    proxy: str | None = None,
 ):
     """
     Start a worker for the given domain and task_list.
@@ -41,6 +44,7 @@ def start(
     heartbeat: heartbeat frequency in seconds
     one_task: Process only one task then shutdown
     poll_data: Base64 encoded poll data from SWF, in case you don't want to poll directly.
+    proxy: URL of a poll proxy (see `simpleflow proxy.start`) to poll through, e.g. http://127.0.0.1:4242
     """
     poller = make_worker_poller(
         domain=domain,
@@ -48,6 +52,7 @@ def start(
         middlewares=middlewares,
         heartbeat=heartbeat,
         poll_data=poll_data,
+        proxy=proxy,
     )
 
     if poll_data:
