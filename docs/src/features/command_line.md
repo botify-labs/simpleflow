@@ -106,3 +106,22 @@ You can control log verbosity via the `LOG_LEVEL` environment variable. Default 
 the following command will start a decider with `DEBUG` logs:
 
     $ LOG_LEVEL=DEBUG simpleflow decider.start --domain TestDomain --task-list test examples.basic.BasicWorkflow
+
+
+Sharing one SWF poll between workers
+------------------------------------
+
+Each worker process holds its own long poll to SWF while waiting for an activity task. With many
+workers per instance and many instances, SWF's limit on open polls can be reached, and workers
+stop getting tasks. A poll proxy lets all the workers of an instance share a single poll:
+
+    $ simpleflow proxy.start --port 4242
+    $ simpleflow worker.start --domain TestDomain --task-list quickstart --proxy http://127.0.0.1:4242
+
+Start the proxy before the workers. It serves one poll at a time, forwarding it to SWF, so the
+instance never has more than one poll open; waiting workers queue up. It listens on 127.0.0.1 by
+default: anyone who can reach it can take activity tasks.
+
+A worker queued for longer than its HTTP timeout gives up and polls again. If the proxy polled a
+task for a worker that has given up, it hands the task to the next worker polling the same task
+list; SWF then records the identity of the worker that gave up in `ActivityTaskStarted`.
