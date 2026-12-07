@@ -6,7 +6,7 @@ from simpleflow.utils import issubclass_
 from . import futures
 from .activity import Activity
 from .base import Submittable, SubmittableContainer
-from .task import ActivityTask, WorkflowTask
+from .task import ActivityTask, ChildWorkflowTask, WorkflowTask
 
 
 class FuncGroup(SubmittableContainer):
@@ -225,6 +225,17 @@ class ChainFuture(GroupFuture):
                     # ActivityTask.args is ignored when building swf.ActivityTask (#247)
                     args = [*a.args, previous_result]
                     a = ActivityTask(a.activity, *args, **a.kwargs)
+                elif isinstance(a, WorkflowTask):
+                    # WorkflowTask.args is ignored when building swf.WorkflowTask
+                    args = [*a.args, previous_result]
+                    task_cls = WorkflowTask if isinstance(a, ChildWorkflowTask) else type(a)
+                    a = task_cls(
+                        a.executor,
+                        a.workflow,
+                        *args,
+                        workflow_task_list=a._task_list,
+                        **a.kwargs,
+                    )
                 else:
                     a.args.append(previous_result)
 

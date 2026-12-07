@@ -9,6 +9,10 @@ from simpleflow.canvas import Chain, FuncGroup, Group
 from simpleflow.constants import HOUR, MINUTE
 from simpleflow.exceptions import AggregateException, TaskFailed
 from simpleflow.local.executor import Executor
+from simpleflow.swf.executor import Executor as SwfExecutor
+from simpleflow.swf.mapper.models import Domain
+from simpleflow.swf.mapper.models.history import builder
+from simpleflow.swf.mapper.responses import Response
 from simpleflow.task import ActivityTask, ChildWorkflowTask
 
 
@@ -259,6 +263,62 @@ class TestChain(unittest.TestCase):
         self.assertFalse(inner_b.activity.raises_on_failure)
         self.assertFalse(inner_a.activities[0].activity.raises_on_failure)
         self.assertFalse(inner_a.activities[1].activity.raises_on_failure)
+
+    def test_send_result_to_child_workflow_on_swf(self):
+        class Child(MyWorkflow):
+            name = "child_workflow"
+
+            def get_workflow_id(self, *args, **kwargs):
+                return "child-" + "-".join(map(str, args))
+
+            def run(self, *args, **kwargs):
+                return args
+
+        class ParentWithTask(MyWorkflow):
+            def run(self):
+                chain = Chain(
+                    (to_int, "42"),
+                    ChildWorkflowTask(Child, "prefix", flag=True, workflow_task_list="custom_tl"),
+                    send_result=True,
+                )
+                futures.wait(self.submit(chain))
+
+        class ParentWithClass(MyWorkflow):
+            def run(self):
+                chain = Chain(
+                    (to_int, "42"),
+                    Child,
+                    send_result=True,
+                )
+                futures.wait(self.submit(chain))
+
+        domain = Domain("TestDomain")
+        for wf_cls, expected_args, expected_kwargs, expected_wf_id, expected_tl in (
+            (ParentWithTask, ["prefix", 42], {"flag": True}, "child-prefix-42", "custom_tl"),
+            (ParentWithClass, [42], {}, "child-42", "test_task_list"),
+        ):
+            with self.subTest(workflow=wf_cls.__name__):
+                history = builder.History(wf_cls, input={})
+                swf_executor = SwfExecutor(domain, wf_cls)
+                decisions = swf_executor.replay(Response(history=history, execution=None)).decisions
+                activity_id = decisions[0]["scheduleActivityTaskDecisionAttributes"]["activityId"]
+                history.add_decision_task_completed()
+                history.add_activity_task(
+                    to_int,
+                    decision_id=history.last_id,
+                    last_state="completed",
+                    activity_id=activity_id,
+                    result=42,
+                )
+                history.add_decision_task_scheduled()
+                history.add_decision_task_started()
+
+                decisions = swf_executor.replay(Response(history=history, execution=None)).decisions
+                self.assertEqual(len(decisions), 1)
+                attrs = decisions[0]["startChildWorkflowExecutionDecisionAttributes"]
+                self.assertEqual(json.loads(attrs["input"]), {"args": expected_args, "kwargs": expected_kwargs})
+                self.assertEqual(attrs["workflowId"], expected_wf_id)
+                self.assertEqual(attrs["taskList"]["name"], expected_tl)
 
 
 class TestFuncGroup(unittest.TestCase):
