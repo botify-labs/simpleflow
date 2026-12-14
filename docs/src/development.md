@@ -86,9 +86,7 @@ For instance on pypy builds the commands look like:
 Release
 -------
 
-In order to release a new version, you’ll need credentials on pypi.python.org for this
-software, as long as write access to this repository. Ask via an issue if needed.
-
-The release process is then automated behind a script:
-
-    ./script/release
+To release a new version, [draft a GitHub release](https://github.com/botify-labs/simpleflow/releases/new)
+with a new tag on `main`, such as `0.42.0`. The package version comes from the tag, and pushing
+the tag runs the "Publish package to PyPI" job of the CI workflow, which publishes through PyPI
+trusted publishing. You need write access to this repository; ask via an issue if needed.
