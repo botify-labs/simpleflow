@@ -78,7 +78,6 @@ jobs:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
       id-token: write
     needs:
       - tests
