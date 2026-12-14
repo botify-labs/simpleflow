@@ -114,6 +114,10 @@ class RateLimitExceededError(SWFError):
     pass
 
 
+class TransientError(SWFError):
+    """A failure the next attempt may not see: a 5xx from SWF, or a broken connection."""
+
+
 class WorkflowExecutionAlreadyStartedError(SWFError):
     pass
 

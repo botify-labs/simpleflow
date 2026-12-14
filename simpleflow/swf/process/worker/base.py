@@ -290,6 +290,10 @@ def spawn(
                 f" {error}"
             )
             continue
+        except simpleflow.swf.mapper.exceptions.TransientError as error:
+            # Same reasoning as for rate limits: the next heartbeat will probably go through.
+            logger.warning(f"transient error when heartbeating for task {task.activity_type.name}: {error}")
+            continue
         except Exception as error:
             # Let's crash if it cannot notify the heartbeat failed.  The
             # subprocess will become orphan and the heartbeat timeout may
