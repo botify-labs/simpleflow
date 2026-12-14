@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from botocore.exceptions import ClientError, ReadTimeoutError
+from botocore.exceptions import ClientError, HTTPClientError, ReadTimeoutError
+from botocore.exceptions import ConnectionError as BotocoreConnectionError
 
 from simpleflow import format, logging_context
 from simpleflow.format import JumboTooLargeError
@@ -12,6 +13,7 @@ from simpleflow.swf.mapper.exceptions import (
     PollTimeout,
     RateLimitExceededError,
     ResponseError,
+    TransientError,
     extract_error_code,
     extract_message,
 )
@@ -145,7 +147,16 @@ class ActivityWorker(Actor):
                     message,
                 ) from e
 
+            if e.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) >= 500:
+                raise TransientError(
+                    f"SWF failed to record the heartbeat with token={task_token}",
+                    message,
+                    error_code=error_code,
+                ) from e
+
             raise ResponseError(message, error_code=error_code) from e
+        except (BotocoreConnectionError, HTTPClientError) as e:
+            raise TransientError(f"Unable to reach SWF to send heartbeat with token={task_token}", str(e)) from e
 
     def poll(self, task_list: str | None = None, identity: str | None = None) -> Response:
         """Polls for an activity task to process from current
