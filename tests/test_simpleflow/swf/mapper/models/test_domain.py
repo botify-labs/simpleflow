@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import boto3
 from botocore.exceptions import ClientError
-from moto import mock_swf
+from moto import mock_aws
 
 import simpleflow.swf.mapper.settings
 from simpleflow.swf.mapper.constants import DEPRECATED
@@ -68,7 +68,7 @@ class TestDomain(unittest.TestCase):
         with patch.object(ConnectedSWFObject, "describe_domain"):
             self.assertTrue(self.domain.exists)
 
-    @mock_swf
+    @mock_aws
     def test_domain_exists_with_non_existent_domain(self):
         self.assertFalse(self.domain.exists)
 
@@ -118,7 +118,7 @@ class TestDomain(unittest.TestCase):
             )
             self.domain.save()
 
-    @mock_swf
+    @mock_aws
     def test_domain_delete_existing_domain(self):
         client = boto3.client("swf", region_name="us-east-1")
         client.register_domain(

@@ -3,12 +3,12 @@ from __future__ import annotations
 import boto3
 import pytest
 from botocore.exceptions import ClientError
-from moto import mock_swf
+from moto import mock_aws
 
 from simpleflow.swf.mapper.exceptions import is_unknown
 
 
-@mock_swf
+@mock_aws
 def test_is_unknown():
     client = boto3.client("swf")
     client.register_domain(name="existent", workflowExecutionRetentionPeriodInDays="1")

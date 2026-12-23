@@ -6,7 +6,7 @@ from collections import namedtuple
 from unittest.mock import patch
 
 import pytest
-from moto import mock_swf
+from moto import mock_aws
 
 from simpleflow.swf.mapper import exceptions
 from simpleflow.swf.mapper.models.activity import ActivityTask
@@ -17,7 +17,7 @@ from simpleflow.swf.process.worker.base import ActivityPoller, ActivityWorker
 FakeActivityType = namedtuple("FakeActivityType", ["name"])
 
 
-@mock_swf
+@mock_aws
 class TestActivityWorker(unittest.TestCase):
     def test_dispatch_is_catched_correctly(self):
         domain = Domain("test-domain")
@@ -62,7 +62,7 @@ def spawn_with_heartbeats(monkeypatch):
         reaped = []
         monkeypatch.setattr(base.multiprocess, "Process", FakeProcess)
         monkeypatch.setattr(base, "reap_process_tree", reaped.append)
-        with mock_swf():
+        with mock_aws():
             domain = Domain("test-domain")
             poller = ActivityPoller(domain, "task-list")
             task = ActivityTask(domain, "task-list", activity_type=FakeActivityType("activity.test"))

@@ -4,7 +4,7 @@ import json
 import unittest
 
 import boto3
-from moto import mock_s3, mock_swf
+from moto import mock_aws
 
 from simpleflow import futures, storage, task, workflow
 from simpleflow.activity import with_attributes
@@ -82,7 +82,7 @@ class StepTestCase(unittest.TestCase, TestWorkflowMixin):
         self.client = boto3.client("s3", region_name="us-east-1")
         self.client.create_bucket(Bucket=BUCKET)
 
-    @mock_s3
+    @mock_aws
     def test_get_steps_done(self):
         self.create_bucket()
         storage.push_content(BUCKET, "steps/mystep", "data")
@@ -91,15 +91,14 @@ class StepTestCase(unittest.TestCase, TestWorkflowMixin):
         res = t.execute()
         self.assertEqual(res, ["mystep", "mystep2"])
 
-    @mock_s3
+    @mock_aws
     def test_mark_step_done(self):
         self.create_bucket()
         t = MarkStepDoneTask(BUCKET, "steps/", "mystep")
         t.execute()
         self.assertEqual(storage.pull_content(BUCKET, "steps/mystep"), json.dumps(UNKNOWN_CONTEXT))
 
-    @mock_s3
-    @mock_swf
+    @mock_aws
     def _test_first_run(self):
         """
         Commented while waiting for marker's swf mocks on moto
@@ -140,8 +139,7 @@ class StepTestCase(unittest.TestCase, TestWorkflowMixin):
         # Check that we'll force the step 'my_step_3'
         self.assertEqual(self.executor._workflow.get_forced_steps(), ["my_step_2"])
 
-    @mock_s3
-    @mock_swf
+    @mock_aws
     def test_already_done(self):
         self.create_bucket()
 
@@ -168,8 +166,7 @@ class StepTestCase(unittest.TestCase, TestWorkflowMixin):
             },
         )
 
-    @mock_s3
-    @mock_swf
+    @mock_aws
     def _test_force_step(self):
         """
         Commented while waiting for marker's swf mocks on moto
@@ -219,8 +216,7 @@ class StepTestCase(unittest.TestCase, TestWorkflowMixin):
             },
         )
 
-    @mock_s3
-    @mock_swf
+    @mock_aws
     def test_skip_step(self):
         """
         Commented while waiting for marker's swf mocks on moto
@@ -281,8 +277,7 @@ class StepTestCase(unittest.TestCase, TestWorkflowMixin):
         self.assertFalse(step_will_run("a.b.c", [], ["a.b"], []))
         self.assertTrue(step_will_run("a.b.c", [], ["b"], ["a.b"]))
 
-    @mock_s3
-    @mock_swf
+    @mock_aws
     def test_propagate_attribute(self):
         """
         Test that attribute 'raises_on_failure' is well propagated through Step.
@@ -329,8 +324,7 @@ class StepInDeciderTestCase(unittest.TestCase, TestWorkflowMixin):
         assert decision["decisionType"] == "RecordMarker"
         return json.loads(decision["recordMarkerDecisionAttributes"]["details"])
 
-    @mock_s3
-    @mock_swf
+    @mock_aws
     def test_first_run(self):
         self.create_bucket()
 
@@ -375,8 +369,7 @@ class StepInDeciderTestCase(unittest.TestCase, TestWorkflowMixin):
         self.assertEqual(self.decision_types(decisions), ["CompleteWorkflowExecution"])
         self.assertEqual(storage.list_keys(BUCKET, "default/steps/"), [])
 
-    @mock_s3
-    @mock_swf
+    @mock_aws
     def test_already_done(self):
         self.create_bucket()
         storage.push_content(BUCKET, "default/steps/my_step", "data")
@@ -397,7 +390,7 @@ class StepInDeciderTestCase(unittest.TestCase, TestWorkflowMixin):
         decisions = self.replay()
         self.assertEqual(self.decision_types(decisions), ["CompleteWorkflowExecution"])
 
-    @mock_s3
+    @mock_aws
     def test_local_executor(self):
         self.create_bucket()
 

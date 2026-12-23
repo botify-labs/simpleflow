@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import boto3
-from moto import mock_s3
+from moto import mock_aws
 
 from simpleflow.exceptions import TaskFailed
 from simpleflow.storage import push_content
@@ -21,7 +21,7 @@ class TestTaskFailed(unittest.TestCase):
         assert str(failure) == "('message', 'reason', 'detail')"
         assert repr(failure) == 'TaskFailed (message, "reason")'
 
-    @mock_s3
+    @mock_aws
     @patch.dict("os.environ", {"SIMPLEFLOW_JUMBO_FIELDS_BUCKET": "jumbo-bucket"})
     def test_task_failed_jumbo_fields_resolution(self):
         # prepare jumbo field content

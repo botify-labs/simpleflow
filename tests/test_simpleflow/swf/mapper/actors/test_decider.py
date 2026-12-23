@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 import boto3
-from moto import mock_swf
+from moto import mock_aws
 
 from simpleflow.swf.mapper.actors import Decider
 from simpleflow.swf.mapper.exceptions import PollTimeout
@@ -32,13 +32,13 @@ class TestActor(unittest.TestCase):
     def tearDown(self):
         pass
 
-    @mock_swf
+    @mock_aws
     def test_poll_with_no_decision_to_take(self):
         _ = self.make_swf_environment()
         with self.assertRaises(PollTimeout):
             self.actor.poll()
 
-    @mock_swf
+    @mock_aws
     def test_poll_with_decision_to_take(self):
         conn = self.make_swf_environment()
         conn.start_workflow_execution(
