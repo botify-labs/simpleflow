@@ -117,6 +117,8 @@ env = [
     "BOTO_CONFIG=/dev/null",
 ]
 
+[tool.coverage.run]
+relative_files = true
 
 [tool.hatch.build]
 include = ["/simpleflow"]
@@ -130,8 +132,9 @@ dev = [
     "invoke",
     "moto>=4.2.8,<5.0.0",
     "packaging",
-    "pre-commit",
+    "prek",
     "pytest",
+    "pytest-cov",
     "pytest-xdist>=3.2.0",
     "ruff",
     "sphinx",
@@ -140,6 +143,7 @@ dev = [
     "vcrpy",
     "twine",
     "pytest-env>=1.0.1",
+    "zizmor",
 ]
 
 doc = [
@@ -149,6 +153,9 @@ doc = [
     "pymdown-extensions",
     "markdown-include",
 ]
+
+[tool.uv]
+exclude-newer = "5 days"
 
 [[tool.uv.index]]
 name = "pypi"
