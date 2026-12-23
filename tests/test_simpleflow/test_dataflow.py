@@ -5,7 +5,7 @@ import functools
 from unittest.mock import patch
 
 import boto3
-from moto import mock_swf
+from moto import mock_aws
 
 import simpleflow.swf.mapper.models
 import simpleflow.swf.mapper.models.decision
@@ -54,7 +54,7 @@ class ATestDefinitionWithInput(BaseTestWorkflow):
         return b.result
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_input():
     workflow = ATestDefinitionWithInput
     executor = Executor(DOMAIN, workflow)
@@ -100,7 +100,7 @@ class ATestDefinitionThatSubmitsAnActivityTask(BaseTestWorkflow):
         return b.result
 
 
-@mock_swf
+@mock_aws
 def test_workflow_that_submits_an_activity_task():
     workflow = ATestDefinitionThatSubmitsAnActivityTask
     executor = Executor(DOMAIN, workflow)
@@ -112,7 +112,7 @@ def test_workflow_that_submits_an_activity_task():
     check_task_scheduled_decision(decisions[0], increment)
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_repair_if_task_successful():
     workflow = ATestDefinitionWithInput
     history = builder.History(workflow, input={"args": [4]})
@@ -143,7 +143,7 @@ def test_workflow_with_repair_if_task_successful():
     assert attrs["taskList"]["name"].startswith("FAKE-")
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_repair_if_task_failed():
     workflow = ATestDefinitionWithInput
     history = builder.History(workflow, input={"args": [4]})
@@ -171,7 +171,7 @@ def test_workflow_with_repair_if_task_failed():
     check_task_scheduled_decision(decisions[0], increment)
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_repair_and_force_activities():
     workflow = ATestDefinitionWithInput
     history = builder.History(workflow, input={"args": [4]})
@@ -221,7 +221,7 @@ class ATestDefinitionWithBeforeReplay(BaseTestWorkflow):
         return b.result
 
 
-@mock_swf
+@mock_aws
 @patch.object(Executor, "decref_workflow")
 def test_workflow_with_before_replay(mock_decref_workflow):
     workflow = ATestDefinitionWithBeforeReplay
@@ -251,7 +251,7 @@ class ATestDefinitionWithAfterReplay(BaseTestWorkflow):
         return b.result
 
 
-@mock_swf
+@mock_aws
 @patch.object(Executor, "decref_workflow")
 def test_workflow_with_after_replay(mock_decref_workflow):
     workflow = ATestDefinitionWithAfterReplay
@@ -280,7 +280,7 @@ class ATestDefinitionWithAfterClosed(BaseTestWorkflow):
         return b.result
 
 
-@mock_swf
+@mock_aws
 @patch.object(Executor, "decref_workflow")
 def test_workflow_with_after_closed(mock_decref_workflow):
     workflow = ATestDefinitionWithAfterClosed
@@ -333,7 +333,7 @@ class ATestDefinition(BaseTestWorkflow):
         return b.result
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_two_tasks():
     workflow = ATestDefinition
     executor = Executor(DOMAIN, workflow)
@@ -390,7 +390,7 @@ def test_workflow_with_two_tasks():
     assert decisions[0] == workflow_completed
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_two_tasks_not_completed():
     """
     This test checks how the executor behaves when a task is still running.
@@ -456,7 +456,7 @@ class ATestDefinitionSameTask(BaseTestWorkflow):
         return b.result
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_same_task_called_two_times():
     """
     This test checks how the executor behaves when the same task is executed
@@ -528,7 +528,7 @@ class ATestDefinitionSameFuture(BaseTestWorkflow):
         return a.result
 
 
-@mock_swf
+@mock_aws
 def test_workflow_reuse_same_future():
     workflow = ATestDefinitionSameFuture
     executor = Executor(DOMAIN, workflow)
@@ -596,7 +596,7 @@ class ATestDefinitionTwoTasksSameFuture(BaseTestWorkflow):
         return (b.result, c.result)
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_two_tasks_same_future():
     workflow = ATestDefinitionTwoTasksSameFuture
     executor = Executor(DOMAIN, workflow)
@@ -676,7 +676,7 @@ class ATestDefinitionMap(BaseTestWorkflow):
         return values
 
 
-@mock_swf
+@mock_aws
 def test_workflow_map():
     workflow = ATestDefinitionMap
     executor = Executor(DOMAIN, workflow)
@@ -724,7 +724,7 @@ class ATestDefinitionRetryActivity(BaseTestWorkflow):
         return a.result
 
 
-@mock_swf
+@mock_aws
 def test_workflow_retry_activity():
     workflow = ATestDefinitionRetryActivity
     executor = Executor(DOMAIN, workflow)
@@ -776,7 +776,7 @@ def test_workflow_retry_activity():
     assert decisions[0] == workflow_completed
 
 
-@mock_swf
+@mock_aws
 def test_workflow_retry_activity_failed_again():
     workflow = ATestDefinitionRetryActivity
     executor = Executor(DOMAIN, workflow)
@@ -839,7 +839,7 @@ class ATestDefinitionChildWorkflow(BaseTestWorkflow):
         return y.result
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_child_workflow():
     workflow = ATestDefinitionChildWorkflow
     executor = Executor(DOMAIN, workflow)
@@ -1012,7 +1012,7 @@ class ATestDefinitionMoreThanMaxDecisions(BaseTestWorkflow):
         futures.wait(*results)
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_more_than_max_decisions():
     workflow = ATestDefinitionMoreThanMaxDecisions
     executor = Executor(DOMAIN, workflow)
@@ -1074,7 +1074,7 @@ class ATestDefinitionWithBigDecisionResponse(BaseTestWorkflow):
         futures.wait(*results)
 
 
-@mock_swf
+@mock_aws
 def test_workflow_with_big_decision_response():
     workflow = ATestDefinitionWithBigDecisionResponse
     executor = Executor(DOMAIN, workflow)
@@ -1109,7 +1109,7 @@ class ATestDefinitionFailWorkflow(OnFailureMixin, BaseTestWorkflow):
         return result.result
 
 
-@mock_swf
+@mock_aws
 @patch.object(Executor, "decref_workflow")
 def test_workflow_failed_from_definition(mock_decref_workflow):
     workflow = ATestDefinitionFailWorkflow
@@ -1151,7 +1151,7 @@ class ATestDefinitionActivityRaisesOnFailure(OnFailureMixin, BaseTestWorkflow):
         return self.submit(raise_on_failure).result
 
 
-@mock_swf
+@mock_aws
 @patch.object(Executor, "decref_workflow")
 def test_workflow_activity_raises_on_failure(mock_decref_workflow):
     workflow = ATestDefinitionActivityRaisesOnFailure
@@ -1189,7 +1189,7 @@ class ATestOnFailureDefinition(OnFailureMixin, BaseTestWorkflow):
             self.fail("FAIL")
 
 
-@mock_swf
+@mock_aws
 @patch.object(Executor, "decref_workflow")
 def test_on_failure_callback(mock_decref_workflow):
     workflow = ATestOnFailureDefinition
@@ -1227,7 +1227,7 @@ class ATestMultipleScheduledActivitiesDefinition(BaseTestWorkflow):
         return [a.result, b.result, c.result]
 
 
-@mock_swf
+@mock_aws
 def test_multiple_scheduled_activities():
     """
     When ``Future.exception`` was made blocking if the future is not finished,
@@ -1267,7 +1267,7 @@ def test_multiple_scheduled_activities():
     check_task_scheduled_decision(decisions[0], double)
 
 
-@mock_swf
+@mock_aws
 def test_activity_task_timeout():
     workflow = ATestDefinition
     executor = Executor(DOMAIN, workflow)
@@ -1290,7 +1290,7 @@ def test_activity_task_timeout():
     check_task_scheduled_decision(decisions[0], double)
 
 
-@mock_swf
+@mock_aws
 def test_activity_task_timeout_retry():
     workflow = ATestDefinitionRetryActivity
     executor = Executor(DOMAIN, workflow)
@@ -1312,7 +1312,7 @@ def test_activity_task_timeout_retry():
     check_task_scheduled_decision(decisions[0], increment_retry)
 
 
-@mock_swf
+@mock_aws
 def test_activity_task_timeout_raises():
     workflow = ATestDefinitionActivityRaisesOnFailure
     executor = Executor(DOMAIN, workflow)
@@ -1340,7 +1340,7 @@ def test_activity_task_timeout_raises():
     assert decisions[0] == workflow_failed
 
 
-@mock_swf
+@mock_aws
 def test_activity_not_found_schedule_failed():
     conn = boto3.client("swf", region_name="us-east-1")
     conn.register_domain(name="TestDomain", workflowExecutionRetentionPeriodInDays="50")
@@ -1374,7 +1374,7 @@ def raise_already_exists(activity):
     return wrapped
 
 
-@mock_swf
+@mock_aws
 def test_activity_not_found_schedule_failed_already_exists():
     workflow = ATestDefinition
     executor = Executor(DOMAIN, workflow)
@@ -1407,7 +1407,7 @@ class ATestDefinitionMoreThanMaxOpenActivities(BaseTestWorkflow):
         futures.wait(*results)
 
 
-@mock_swf
+@mock_aws
 def test_more_than_1000_open_activities_scheduled():
     workflow = ATestDefinitionMoreThanMaxOpenActivities
     executor = Executor(DOMAIN, workflow)
@@ -1436,7 +1436,7 @@ def test_more_than_1000_open_activities_scheduled():
     assert len(decisions) == 0
 
 
-@mock_swf
+@mock_aws
 def test_more_than_1000_open_activities_scheduled_and_running():
     def get_random_state():
         import random
@@ -1469,7 +1469,7 @@ def test_more_than_1000_open_activities_scheduled_and_running():
     assert len(decisions) == 0
 
 
-@mock_swf
+@mock_aws
 def test_more_than_1000_open_activities_partial_max():
     workflow = ATestDefinitionMoreThanMaxOpenActivities
     executor = Executor(DOMAIN, workflow)
@@ -1543,7 +1543,7 @@ class ATestTaskNaming(BaseTestWorkflow):
         futures.wait(*results)
 
 
-@mock_swf
+@mock_aws
 def test_task_naming():
     workflow = ATestTaskNaming
     executor = Executor(DOMAIN, workflow)
@@ -1571,7 +1571,7 @@ def test_task_naming():
         assert decision["activityId"] == expected[i]
 
 
-@mock_swf
+@mock_aws
 def test_run_context():
     workflow = ATestTaskNaming
     executor = Executor(DOMAIN, workflow)
@@ -1627,7 +1627,7 @@ class ATestDefinitionParentWorkflow(BaseTestWorkflow):
         futures.wait(future)
 
 
-@mock_swf
+@mock_aws
 def test_workflow_task_naming():
     workflow = ATestDefinitionParentWorkflow
     executor = Executor(DOMAIN, workflow)
@@ -1672,7 +1672,7 @@ class ATestDefinitionIdempotentParentWorkflow(BaseTestWorkflow):
         futures.wait(future)
 
 
-@mock_swf
+@mock_aws
 def test_workflow_idempotent_task_naming():
     workflow = ATestDefinitionIdempotentParentWorkflow
     executor = Executor(DOMAIN, workflow)
@@ -1715,7 +1715,7 @@ class ATestDefinitionWithMarkersWorkflow(BaseTestWorkflow):
         futures.wait(m1, m2, m3)
 
 
-@mock_swf
+@mock_aws
 def test_markers():
     workflow = ATestDefinitionWithMarkersWorkflow
     executor = Executor(DOMAIN, workflow)
@@ -1758,7 +1758,7 @@ class ATestDefinitionNonPythonicWorkflow(BaseTestWorkflow):
         futures.wait(future)
 
 
-@mock_swf
+@mock_aws
 def test_non_pythonic_activity_with_dict():
     workflow = ATestDefinitionNonPythonicWorkflow
     executor = Executor(DOMAIN, workflow)
@@ -1789,7 +1789,7 @@ def test_non_pythonic_activity_with_dict():
     assert expected == decisions
 
 
-@mock_swf
+@mock_aws
 def test_non_pythonic_activity_with_array():
     workflow = ATestDefinitionNonPythonicWorkflow
     executor = Executor(DOMAIN, workflow)

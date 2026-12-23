@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 import boto3
-from moto import mock_s3, mock_swf
+from moto import mock_aws
 
 from simpleflow.swf.executor import Executor
 from simpleflow.swf.mapper.actors import Decider
@@ -11,8 +11,7 @@ from simpleflow.swf.process.worker.base import ActivityPoller, ActivityWorker
 from tests.data.constants import DOMAIN
 
 
-@mock_s3
-@mock_swf
+@mock_aws
 class MockSWFTestCase(unittest.TestCase):
     def setUp(self):
         # SWF preparation

@@ -4,7 +4,7 @@ import json
 import unittest
 
 import boto3
-from moto import mock_s3
+from moto import mock_aws
 
 from simpleflow import metrology, settings, storage
 from simpleflow.activity import with_attributes
@@ -40,7 +40,7 @@ class MetrologyTestCase(unittest.TestCase):
         self.client = boto3.client("s3", region_name="us-east-1")
         self.client.create_bucket(Bucket=settings.METROLOGY_BUCKET)
 
-    @mock_s3
+    @mock_aws
     def test_metrology(self):
         self.create_bucket()
         ex = Executor(MyWorkflow)

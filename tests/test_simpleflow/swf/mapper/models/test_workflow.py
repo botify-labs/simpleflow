@@ -6,7 +6,7 @@ from unittest.mock import patch
 import boto3
 import pytest
 from botocore.exceptions import ClientError
-from moto import mock_swf
+from moto import mock_aws
 
 from simpleflow.swf.mapper.core import ConnectedSWFObject
 from simpleflow.swf.mapper.exceptions import AlreadyExistsError, DoesNotExistError, ResponseError
@@ -85,7 +85,7 @@ class TestWorkflowType(unittest.TestCase, CustomAssertions):
         with patch.object(ConnectedSWFObject, "describe_workflow_type"):
             self.assertTrue(self.wt.exists)
 
-    @mock_swf
+    @mock_aws
     def test_exists_with_non_existent_workflow_type(self):
         with patch.object(self.wt, "describe_workflow_type") as mock:
             mock.side_effect = ClientError(
@@ -105,7 +105,7 @@ class TestWorkflowType(unittest.TestCase, CustomAssertions):
         client.register_domain(name="test-domain", workflowExecutionRetentionPeriodInDays="1")
         assert not self.wt.exists
 
-    @mock_swf
+    @mock_aws
     def test_workflow_type_exists_with_whatever_error(self):
         with patch.object(self.wt, "describe_workflow_type") as mock, self.assertRaises(ResponseError):
             mock.side_effect = ClientError(
@@ -374,7 +374,7 @@ class TestWorkflowExecution(unittest.TestCase, CustomAssertions):
             history = self.we.history()
             self.assertIsInstance(history, History)
 
-    @mock_swf
+    @mock_aws
     def test_terminate(self):
         client = boto3.client("swf", region_name="us-east-1")
         client.register_domain(name="test-domain", workflowExecutionRetentionPeriodInDays="1")

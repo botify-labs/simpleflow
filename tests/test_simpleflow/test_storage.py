@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import boto3
 from botocore.exceptions import ClientError
-from moto import mock_s3
+from moto import mock_aws
 
 from simpleflow import storage
 
@@ -35,7 +35,7 @@ class TestGroup(unittest.TestCase):
     def tearDown(self):
         os.remove(self.tmp_filename)
 
-    @mock_s3
+    @mock_aws
     def test_push_file(self):
         self.create()
 
@@ -45,7 +45,7 @@ class TestGroup(unittest.TestCase):
         got = bucket.Object("mykey.txt").get()["Body"].read().decode("utf-8")
         assert got == "42"
 
-    @mock_s3
+    @mock_aws
     def test_push_content(self):
         self.create()
 
@@ -55,7 +55,7 @@ class TestGroup(unittest.TestCase):
         got = bucket.Object("mykey.txt").get()["Body"].read().decode("utf-8")
         assert got == "Hey Jude"
 
-    @mock_s3
+    @mock_aws
     def test_pull(self):
         self.create()
 
@@ -66,7 +66,7 @@ class TestGroup(unittest.TestCase):
         with open(dest_tmp_filename) as f:
             assert f.readline() == "42"
 
-    @mock_s3
+    @mock_aws
     def test_pull_content(self):
         self.create()
 
@@ -74,7 +74,7 @@ class TestGroup(unittest.TestCase):
 
         assert storage.pull_content(self.bucket, "mykey.txt") == "42"
 
-    @mock_s3
+    @mock_aws
     def test_list(self):
         self.create()
         storage.push(self.bucket, "mykey.txt", self.tmp_filename)
@@ -84,7 +84,7 @@ class TestGroup(unittest.TestCase):
         assert len(keys) == 1
         assert keys[0].key == "mykey.txt"
 
-    @mock_s3
+    @mock_aws
     def test_sanitize_bucket_and_host(self):
         self.create()
 

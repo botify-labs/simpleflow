@@ -23,12 +23,6 @@
       groupSlug: 'all',
       matchPackageNames: ['*'],
     },
-    {
-      // moto 5 needs changes in the tests: its own PR, so that it doesn't hold the other major updates.
-      matchPackageNames: ['moto'],
-      matchUpdateTypes: ['major'],
-      groupName: null,
-    },
   ],
   automerge: true,
   // Renovate merges once every check is green. GitHub's own auto-merge only waits for the
