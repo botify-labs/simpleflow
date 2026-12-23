@@ -132,8 +132,10 @@ jobs:
     if: always()
     needs: [tests, lint, coverage]
     steps:
-      - run: exit 1
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+      # Accept only "success": a job that never got a machine ends as "abandoned".
+      - run: jq -e 'all(.[]; .result == "success")' <<< "$NEEDS"
+        env:
+          NEEDS: ${{ toJSON(needs) }}
 
   publish:
     name: Publish package to PyPI
