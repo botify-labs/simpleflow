@@ -13,23 +13,6 @@ Note about Pypy: all tests pass but some parts of the deciders might not work; P
 support is mostly for activity workers where you need the performance boost.
 
 
-Development environment
------------------------
-
-A `Dockerfile` is provided to help development on non-Linux machines.
-
-You can build a `simpleflow` image with:
-
-    ./script/docker-build
-
-And use it with:
-
-    ./script/docker-run
-
-It will then mount your current directory inside the container and pass the
-most relevant variables (your `AWS_*` credentials for instance).
-
-
 Running tests
 -------------
 
