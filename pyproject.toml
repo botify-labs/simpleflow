@@ -137,8 +137,6 @@ dev = [
     "pytest-cov",
     "pytest-xdist>=3.2.0",
     "ruff",
-    "sphinx",
-    "sphinx_rtd_theme",
     "typing-extensions",
     "vcrpy",
     "twine",
