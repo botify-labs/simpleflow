@@ -15,11 +15,6 @@ You can clone the public repo:
 
     $ git clone https://github.com/botify-labs/simpleflow
 
-Or download one of the following:
+Once you have the source, you can install it into your site-packages with:
 
-* [tarball](https://github.com/botify-labs/simpleflow/tarball/main)
-* [zipball](https://github.com/botify-labs/simpleflow/zipball/main)
-
-Once you have the source, you can install it into your site-packages with ::
-
-    $ python setup.py install
+    $ pip install .
