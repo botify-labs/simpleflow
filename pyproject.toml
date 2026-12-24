@@ -83,12 +83,8 @@ ignore = ["E501"]
 [tool.ruff.lint.isort]
 required-imports = ["from __future__ import annotations"]
 
-[tool.bandit]
-exclude_dirs = ["/tests", "/examples", "/venv", "/build"]
-skips = ["B404"]
-
 [tool.pytest.ini_options]
-addopts = "-vv -rfE --no-success-flaky-report --doctest-modules --ignore=setup.py --ignore=tasks.py --ignore=docs/ --ignore=build/ --ignore=examples/"
+addopts = "-vv -rfE --no-success-flaky-report --doctest-modules --ignore=docs/ --ignore=build/ --ignore=examples/"
 env = [
     "PYTHONDONTWRITEBYTECODE=1",
     # The AWS_DEFAULT_REGION parameter determines the region used for SWF.
@@ -128,10 +124,7 @@ exclude = ["*~"]
 dev = [
     "boto3-stubs[s3,swf]",
     "flaky",
-    "hatch",
-    "invoke",
     "moto>=5,<6",
-    "packaging",
     "prek",
     "pytest",
     "pytest-cov",
@@ -139,7 +132,6 @@ dev = [
     "ruff",
     "typing-extensions",
     "vcrpy",
-    "twine",
     "pytest-env>=1.0.1",
     "zizmor",
 ]
