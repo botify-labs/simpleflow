@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import boto3
+import botocore.session
 import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
@@ -252,6 +253,13 @@ class TestWorkflowExecution(unittest.TestCase, CustomAssertions):
         self.assertIsNotNone(we)
         self.assertIsInstance(we, WorkflowExecution)
         self.assertIn(we.status, [WorkflowExecution.STATUS_OPEN, WorkflowExecution.STATUS_CLOSED])
+
+    def test_close_statuses_are_those_of_swf(self):
+        swf = botocore.session.get_session().get_service_model("swf")
+        close_statuses = [
+            getattr(WorkflowExecution, name) for name in dir(WorkflowExecution) if name.startswith("CLOSE_")
+        ]
+        self.assertCountEqual(close_statuses, swf.shape_for("CloseStatus").enum)
 
     def test___diff_with_different_workflow_execution(self):
         with patch.object(
