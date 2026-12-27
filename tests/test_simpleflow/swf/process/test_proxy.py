@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import select
 import socket
 import threading
 from unittest.mock import Mock
@@ -142,8 +143,13 @@ def test_keeps_the_task_of_a_worker_that_left_during_the_poll(server, swf):
     sock = socket.create_connection(server.server_address)
     sock.sendall(b"POST /poll-for-activity-task HTTP/1.0\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
 
+    server.verify_request = Mock(return_value=True)
+
     def leave_then_get_task(*args, **kwargs):
         sock.close()
+        # On macOS, the other end sees it a few microseconds later.
+        connection = server.verify_request.call_args.args[0]
+        assert select.select([connection], [], [], 5)[0]
         return TASK
 
     swf.poll_for_activity_task.side_effect = leave_then_get_task
